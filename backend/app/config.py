@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     POSTGRES_PASSWORD: str
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5433
-
+    APP_ENV: str = "development"
     # Redis configuration
     REDIS_HOST: str = "localhost"
     REDIS_PORT: int = 6380

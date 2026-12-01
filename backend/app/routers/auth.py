@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from app.config import settings
 
 from app.database import get_db
 from app.models.user import User
@@ -28,6 +29,12 @@ class OTPVerify(BaseModel):
     )
 @router.post("/send-otp")
 def send_otp(data: OTPRequest):
+    if settings.APP_ENV == "production":
+        raise HTTPException(
+            status_code=503,
+            detail="SMS service is not configured",
+        )
+
     otp = generate_otp()
 
     if not save_otp(data.phone_number, otp):
@@ -36,12 +43,10 @@ def send_otp(data: OTPRequest):
             detail="Please wait 60 seconds before requesting another OTP",
         )
 
-    # Development only
     return {
         "message": "OTP generated successfully",
         "development_otp": otp,
     }
-
 @router.post("/verify-otp")
 def verify_otp_code(
     data: OTPVerify,
