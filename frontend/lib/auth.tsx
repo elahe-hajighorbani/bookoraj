@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { getMe, tokenStore, type User } from "./api";
+import { getMe, setUnauthorizedHandler, tokenStore, type User } from "./api";
 
 type AuthState = {
   user: User | null;
@@ -17,14 +17,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    setUnauthorizedHandler(() => setUser(null));
+
     if (!tokenStore.get()) {
       setLoading(false);
-      return;
+    } else {
+      getMe()
+        .then(setUser)
+        .catch(() => tokenStore.clear())
+        .finally(() => setLoading(false));
     }
-    getMe()
-      .then(setUser)
-      .catch(() => tokenStore.clear())
-      .finally(() => setLoading(false));
+
+    return () => setUnauthorizedHandler(null);
   }, []);
 
   const login = useCallback((token: string, u: User) => {
