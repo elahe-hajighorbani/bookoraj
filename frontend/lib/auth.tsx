@@ -17,18 +17,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let cancelled = false;
+
     setUnauthorizedHandler(() => setUser(null));
 
-    if (!tokenStore.get()) {
-      setLoading(false);
-    } else {
-      getMe()
-        .then(setUser)
-        .catch(() => tokenStore.clear())
-        .finally(() => setLoading(false));
-    }
+    const session: Promise<User | null> = tokenStore.get()
+      ? getMe().catch(() => {
+          tokenStore.clear();
+          return null;
+        })
+      : Promise.resolve(null);
 
-    return () => setUnauthorizedHandler(null);
+    session.then((u) => {
+      if (cancelled) return;
+      setUser(u);
+      setLoading(false);
+    });
+
+    return () => {
+      cancelled = true;
+      setUnauthorizedHandler(null);
+    };
   }, []);
 
   const login = useCallback((token: string, u: User) => {
