@@ -38,3 +38,6 @@ Thumbs.db
 # Temporary files
 *.tmp
 *.bak
+
+project-structure.txt
+backend/uploads/
