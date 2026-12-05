@@ -81,6 +81,9 @@ export default function RequestForm({ listing }: { listing: Listing }) {
       <div className={box} role="status">
         <h2 className="font-bold">درخواست شما ارسال شد</h2>
         <p className="text-sm">مالک آگهی درخواست را بررسی می‌کند و نتیجه را اعلام می‌کند.</p>
+        <Link href="/requests" className="text-sm text-[var(--purple)]">
+          مشاهده درخواست‌های من
+        </Link>
       </div>
     );
   }
