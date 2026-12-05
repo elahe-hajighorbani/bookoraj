@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import RequestForm from "@/components/RequestForm";
+import SiteHeader from "@/components/SiteHeader";
 import { ApiError } from "@/lib/api";
-import { useAuth } from "@/lib/auth";
 import {
   CONDITION_LABELS,
   LISTING_STATUS_LABELS,
@@ -23,7 +23,6 @@ export default function BookDetails() {
   const params = useParams<{ id: string }>();
   const id = Number(params.id);
   const validId = Number.isInteger(id) && id > 0;
-  const { user } = useAuth();
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
 
@@ -75,21 +74,7 @@ export default function BookDetails() {
 
   return (
     <main>
-      <header className="site-header">
-        <div className="container header-inner">
-          <Link href="/" className="brand">
-            <span className="brand-icon">ب</span>
-            <span>بوکوراژ</span>
-          </Link>
-          {user ? (
-            <span className="text-sm">{user.full_name}</span>
-          ) : (
-            <Link href="/login" className="header-button">
-              ورود یا ثبت‌نام
-            </Link>
-          )}
-        </div>
-      </header>
+      <SiteHeader />
 
       <section className="py-10">
         <div className="container">
