@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ApiError, sendOtp, verifyOtp } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
@@ -11,9 +11,24 @@ const toLatinDigits = (s: string) =>
     .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
     .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
 
+function safeNext(value: string | null) {
+  if (!value || !value.startsWith("/") || value.startsWith("//")) return "/";
+  if (value.split("").some((c) => c === "\\" || c.charCodeAt(0) < 32)) return "/";
+  try {
+    const url = new URL(value, "http://localhost");
+    if (url.origin !== "http://localhost") return "/";
+    if (url.pathname === "/login" || url.pathname.startsWith("/login/")) return "/";
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return "/";
+  }
+}
+
 function LoginForm() {
   const router = useRouter();
-  const { login } = useAuth();
+  const searchParams = useSearchParams();
+  const next = safeNext(searchParams.get("next"));
+  const { user, status, login } = useAuth();
   const [step, setStep] = useState<"phone" | "otp">("phone");
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
@@ -21,6 +36,12 @@ function LoginForm() {
   const [devOtp, setDevOtp] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (status === "authenticated" && user) {
+      router.replace(next);
+    }
+  }, [status, user, next, router]);
 
   async function onSend(e: React.FormEvent) {
     e.preventDefault();
@@ -49,7 +70,6 @@ function LoginForm() {
     try {
       const res = await verifyOtp(phone, code, fullName.trim());
       login(res.access_token, res.user);
-      router.push("/");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "خطایی رخ داد.");
     } finally {
@@ -61,6 +81,14 @@ function LoginForm() {
     "w-full rounded-xl border border-black/10 bg-white px-4 py-3 text-right outline-none focus:border-black/40";
   const button =
     "w-full rounded-xl bg-black px-4 py-3 text-white disabled:opacity-60";
+
+  if (status === "authenticated" && user) {
+    return (
+      <main className="flex min-h-screen items-center justify-center px-4 text-sm" aria-busy="true">
+        در حال انتقال…
+      </main>
+    );
+  }
 
   return (
     <main className="flex min-h-screen items-center justify-center px-4">
@@ -96,5 +124,9 @@ function LoginForm() {
 }
 
 export default function LoginPage() {
-  return <LoginForm />;
+  return (
+    <Suspense fallback={null}>
+      <LoginForm />
+    </Suspense>
+  );
 }

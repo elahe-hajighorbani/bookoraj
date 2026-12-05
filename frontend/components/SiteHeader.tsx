@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 
 export default function SiteHeader() {
   const { user, loading, logout } = useAuth();
+  const pathname = usePathname();
 
   return (
     <header className="site-header">
@@ -31,7 +33,7 @@ export default function SiteHeader() {
             </button>
           </div>
         ) : (
-          <Link href="/login" className="header-button">
+          <Link href={`/login?next=${encodeURIComponent(pathname)}`} className="header-button">
             ورود یا ثبت‌نام
           </Link>
         )}
