@@ -26,7 +26,7 @@ const COPY: Record<ListingType, { title: string; button: string; hint: string }>
 };
 
 export default function RequestForm({ listing }: { listing: Listing }) {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -35,6 +35,7 @@ export default function RequestForm({ listing }: { listing: Listing }) {
   const copy = COPY[listing.listing_type];
 
   if (listing.status !== "available") return null;
+  if (loading) return null;
   if (user && user.id === listing.owner.id) return null;
 
   const box = "rounded-2xl bg-white p-5 space-y-3";
@@ -56,6 +57,9 @@ export default function RequestForm({ listing }: { listing: Listing }) {
       <div className={box} role="status">
         <h2 className="font-bold">درخواست شما ارسال شد</h2>
         <p className="text-sm">مالک آگهی درخواست را بررسی می‌کند و نتیجه را اعلام می‌کند.</p>
+        <Link href="/requests" className="text-sm text-[var(--purple)]">
+          مشاهده درخواست‌های من
+        </Link>
       </div>
     );
   }
