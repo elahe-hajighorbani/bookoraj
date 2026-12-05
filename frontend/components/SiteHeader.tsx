@@ -17,6 +17,7 @@ export default function SiteHeader() {
         <nav className="flex items-center gap-5 text-sm" aria-label="ناوبری اصلی">
           <Link href="/books">کتاب‌ها</Link>
           {user && <Link href="/books/new">ثبت آگهی</Link>}
+          {user && <Link href="/my-listings">آگهی‌های من</Link>}
           {user && <Link href="/requests">درخواست‌های من</Link>}
         </nav>
 
