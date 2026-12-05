@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import RequestForm from "@/components/RequestForm";
 import { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
@@ -161,6 +162,8 @@ export default function BookDetails() {
                     </div>
                   ))}
                 </dl>
+
+                <RequestForm listing={listing} />
               </div>
             </div>
           )}
