@@ -15,7 +15,7 @@ export default function TransactionTypes() {
         </div>
         <div className="hp-types">
           {TYPES.map((t) => (
-            <Link key={t.key} href="/books" className={`hp-type hp-type-${t.tone}`}>
+            <Link key={t.key} href={`/books?type=${t.key}`} className={`hp-type hp-type-${t.tone}`}>
               <h3>{t.title}</h3>
               <p>{t.text}</p>
               <span className="hp-link">مشاهده آگهی‌ها ←</span>
