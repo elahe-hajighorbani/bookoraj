@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ApiError, sendOtp, verifyOtp } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
@@ -11,8 +11,17 @@ const toLatinDigits = (s: string) =>
     .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
     .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
 
+function safeNext(value: string | null) {
+  if (!value) return "/";
+  if (!value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return "/";
+  if (value.startsWith("/login")) return "/";
+  return value;
+}
+
 function LoginForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const next = safeNext(searchParams.get("next"));
   const { login } = useAuth();
   const [step, setStep] = useState<"phone" | "otp">("phone");
   const [phone, setPhone] = useState("");
@@ -49,7 +58,7 @@ function LoginForm() {
     try {
       const res = await verifyOtp(phone, code, fullName.trim());
       login(res.access_token, res.user);
-      router.push("/");
+      router.push(next);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "خطایی رخ داد.");
     } finally {
@@ -96,5 +105,9 @@ function LoginForm() {
 }
 
 export default function LoginPage() {
-  return <LoginForm />;
+  return (
+    <Suspense fallback={null}>
+      <LoginForm />
+    </Suspense>
+  );
 }

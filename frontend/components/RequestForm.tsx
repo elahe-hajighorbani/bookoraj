@@ -45,7 +45,7 @@ export default function RequestForm({ listing }: { listing: Listing }) {
       <div className={box}>
         <h2 className="font-bold">{copy.title}</h2>
         <p className="text-sm">برای ارسال درخواست ابتدا وارد حساب خود شوید.</p>
-        <Link href="/login" className="header-button inline-block">
+        <Link href={`/login?next=${encodeURIComponent(`/books/${listing.id}`)}`} className="header-button inline-block">
           ورود یا ثبت‌نام
         </Link>
       </div>
