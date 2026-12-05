@@ -26,7 +26,7 @@ const COPY: Record<ListingType, { title: string; button: string; hint: string }>
 };
 
 export default function RequestForm({ listing }: { listing: Listing }) {
-  const { user, loading } = useAuth();
+  const { user, status, retry } = useAuth();
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -35,22 +35,46 @@ export default function RequestForm({ listing }: { listing: Listing }) {
   const copy = COPY[listing.listing_type];
 
   if (listing.status !== "available") return null;
-  if (loading) return null;
-  if (user && user.id === listing.owner.id) return null;
 
   const box = "rounded-2xl bg-white p-5 space-y-3";
 
-  if (!user) {
+  if (status === "loading") {
+    return (
+      <div className={box} aria-busy="true">
+        <h2 className="font-bold">{copy.title}</h2>
+        <p className="text-sm">در حال بررسی وضعیت ورود…</p>
+      </div>
+    );
+  }
+
+  if (status === "unavailable") {
+    return (
+      <div className={box}>
+        <h2 className="font-bold">{copy.title}</h2>
+        <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
+          بررسی وضعیت ورود انجام نشد. اتصال یا سرور را بررسی کنید.
+        </p>
+        <button type="button" className="header-button" onClick={retry}>
+          تلاش دوباره
+        </button>
+      </div>
+    );
+  }
+
+  if (status !== "authenticated" || !user) {
+    const loginHref = `/login?next=${encodeURIComponent(`/books/${listing.id}`)}`;
     return (
       <div className={box}>
         <h2 className="font-bold">{copy.title}</h2>
         <p className="text-sm">برای ارسال درخواست ابتدا وارد حساب خود شوید.</p>
-        <Link href="/login" className="header-button inline-block">
+        <Link href={loginHref} className="header-button inline-block">
           ورود یا ثبت‌نام
         </Link>
       </div>
     );
   }
+
+  if (user.id === listing.owner.id) return null;
 
   if (sent) {
     return (
