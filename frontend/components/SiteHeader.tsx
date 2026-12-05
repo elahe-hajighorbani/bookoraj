@@ -1,0 +1,39 @@
+"use client";
+
+import Link from "next/link";
+import { useAuth } from "@/lib/auth";
+
+export default function SiteHeader() {
+  const { user, loading, logout } = useAuth();
+
+  return (
+    <header className="site-header">
+      <div className="container header-inner">
+        <Link href="/" className="brand">
+          <span className="brand-icon">ب</span>
+          <span>بوکوراژ</span>
+        </Link>
+
+        <nav className="flex items-center gap-5 text-sm" aria-label="ناوبری اصلی">
+          <Link href="/books">کتاب‌ها</Link>
+          {user && <Link href="/requests">درخواست‌های من</Link>}
+        </nav>
+
+        {loading ? (
+          <span className="inline-block h-9 w-28" aria-hidden="true" />
+        ) : user ? (
+          <div className="flex items-center gap-3 text-sm">
+            <span>{user.full_name}</span>
+            <button type="button" onClick={logout} className="underline">
+              خروج
+            </button>
+          </div>
+        ) : (
+          <Link href="/login" className="header-button">
+            ورود یا ثبت‌نام
+          </Link>
+        )}
+      </div>
+    </header>
+  );
+}

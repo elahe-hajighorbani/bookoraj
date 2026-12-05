@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import SiteHeader from "@/components/SiteHeader";
 import { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
@@ -123,21 +124,7 @@ export default function MyRequests() {
 
   return (
     <main>
-      <header className="site-header">
-        <div className="container header-inner">
-          <Link href="/" className="brand">
-            <span className="brand-icon">ب</span>
-            <span>بوکوراژ</span>
-          </Link>
-          {user ? (
-            <span className="text-sm">{user.full_name}</span>
-          ) : (
-            <Link href="/login" className="header-button">
-              ورود یا ثبت‌نام
-            </Link>
-          )}
-        </div>
-      </header>
+      <SiteHeader />
 
       <section className="py-10">
         <div className="container">

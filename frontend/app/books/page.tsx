@@ -1,10 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import ListingCard from "@/components/ListingCard";
+import SiteHeader from "@/components/SiteHeader";
 import { ApiError } from "@/lib/api";
-import { useAuth } from "@/lib/auth";
 import {
   CONDITIONS,
   CONDITION_LABELS,
@@ -22,7 +21,6 @@ const MAX_LIMIT = 100;
 type Result = { key: string; items: Listing[]; error: string | null };
 
 export default function BooksPage() {
-  const { user } = useAuth();
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
   const [type, setType] = useState<ListingType | "">("");
@@ -90,21 +88,7 @@ export default function BooksPage() {
 
   return (
     <main>
-      <header className="site-header">
-        <div className="container header-inner">
-          <Link href="/" className="brand">
-            <span className="brand-icon">ب</span>
-            <span>بوکوراژ</span>
-          </Link>
-          {user ? (
-            <span className="text-sm">{user.full_name}</span>
-          ) : (
-            <Link href="/login" className="header-button">
-              ورود یا ثبت‌نام
-            </Link>
-          )}
-        </div>
-      </header>
+      <SiteHeader />
 
       <section className="books-section">
         <div className="container">
