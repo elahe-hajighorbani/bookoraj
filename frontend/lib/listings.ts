@@ -55,6 +55,17 @@ export type ListingQuery = {
   limit?: number;
 };
 
+export type ListingCreateInput = {
+  title: string;
+  author: string | null;
+  isbn: string | null;
+  publisher: string | null;
+  publication_year: number | null;
+  description: string | null;
+  listing_type: ListingType;
+  condition: BookCondition;
+};
+
 export function getListings(query: ListingQuery = {}) {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
@@ -66,4 +77,11 @@ export function getListings(query: ListingQuery = {}) {
 
 export function getListing(id: number) {
   return apiFetch<Listing>(`/listings/${id}`);
+}
+
+export function createListing(input: ListingCreateInput) {
+  return apiFetch<Listing>("/listings/", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
 }
