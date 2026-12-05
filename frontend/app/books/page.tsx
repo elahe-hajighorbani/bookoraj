@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import ListingCard from "@/components/ListingCard";
 import SiteHeader from "@/components/SiteHeader";
 import { ApiError } from "@/lib/api";
@@ -20,10 +21,15 @@ const MAX_LIMIT = 100;
 
 type Result = { key: string; items: Listing[]; error: string | null };
 
-export default function BooksPage() {
+function BooksContent() {
+  const searchParams = useSearchParams();
+  const initialType = searchParams.get("type");
+
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
-  const [type, setType] = useState<ListingType | "">("");
+  const [type, setType] = useState<ListingType | "">(
+    LISTING_TYPES.includes(initialType as ListingType) ? (initialType as ListingType) : "",
+  );
   const [condition, setCondition] = useState<BookCondition | "">("");
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [attempt, setAttempt] = useState(0);
@@ -185,5 +191,13 @@ export default function BooksPage() {
         </div>
       </section>
     </main>
+  );
+}
+
+export default function BooksPage() {
+  return (
+    <Suspense fallback={null}>
+      <BooksContent />
+    </Suspense>
   );
 }

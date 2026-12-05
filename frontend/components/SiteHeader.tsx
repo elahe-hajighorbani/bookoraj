@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 
-export default function SiteHeader() {
+export default function SiteHeader({ homeLinks = false }: { homeLinks?: boolean }) {
   const { user, loading, logout } = useAuth();
   const pathname = usePathname();
 
@@ -16,8 +16,10 @@ export default function SiteHeader() {
           <span>بوکوراژ</span>
         </Link>
 
-        <nav className="flex items-center gap-5 text-sm" aria-label="ناوبری اصلی">
+        <nav className="flex flex-wrap items-center gap-5 text-sm" aria-label="ناوبری اصلی">
           <Link href="/books">کتاب‌ها</Link>
+          {homeLinks && <Link href="/#how">نحوه کار</Link>}
+          {homeLinks && <Link href="/#about">درباره بوکوراژ</Link>}
           {user && <Link href="/books/new">ثبت آگهی</Link>}
           {user && <Link href="/my-listings">آگهی‌های من</Link>}
           {user && <Link href="/requests">درخواست‌های من</Link>}

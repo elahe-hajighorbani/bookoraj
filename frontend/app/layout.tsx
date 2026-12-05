@@ -9,8 +9,9 @@ import "./globals.css";
 import { AuthProvider } from "@/lib/auth";
 
 export const metadata: Metadata = {
-  title: "بوکوراژ | تبادل کتاب دانشجویی",
-  description: "سامانه تبادل و اهدای کتاب بین دانشجویان",
+  title: "بوکوراژ | تبادل، اهدا و امانت کتاب",
+  description:
+    "در بوکوراژ کتاب پیدا کن، کتاب‌هایت را به اشتراک بگذار و تجربه‌ای تازه از تبادل، اهدا و امانت کتاب داشته باش.",
 };
 
 export default function RootLayout({
