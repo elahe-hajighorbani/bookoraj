@@ -1,0 +1,58 @@
+import { apiFetch } from "./api";
+
+export const LISTING_TYPES = ["exchange", "donation", "loan"] as const;
+export type ListingType = (typeof LISTING_TYPES)[number];
+
+export const CONDITIONS = ["new", "like_new", "good", "acceptable"] as const;
+export type BookCondition = (typeof CONDITIONS)[number];
+
+export const LISTING_TYPE_LABELS: Record<ListingType, string> = {
+  exchange: "تبادل",
+  donation: "اهدا",
+  loan: "امانت",
+};
+
+export const CONDITION_LABELS: Record<BookCondition, string> = {
+  new: "نو",
+  like_new: "در حد نو",
+  good: "خوب",
+  acceptable: "قابل قبول",
+};
+
+export type Listing = {
+  id: number;
+  listing_type: ListingType;
+  condition: BookCondition;
+  status: string;
+  created_at: string;
+  book: {
+    id: number;
+    title: string;
+    author: string | null;
+    isbn: string | null;
+    publisher: string | null;
+    publication_year: number | null;
+    description: string | null;
+  };
+  owner: {
+    id: number;
+    full_name: string;
+  };
+};
+
+export type ListingQuery = {
+  q?: string;
+  listing_type?: ListingType;
+  condition?: BookCondition;
+  skip?: number;
+  limit?: number;
+};
+
+export function getListings(query: ListingQuery = {}) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== "") params.set(key, String(value));
+  }
+  const qs = params.toString();
+  return apiFetch<Listing[]>(`/listings/${qs ? `?${qs}` : ""}`);
+}
