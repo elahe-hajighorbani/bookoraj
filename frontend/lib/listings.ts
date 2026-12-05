@@ -19,6 +19,13 @@ export const CONDITION_LABELS: Record<BookCondition, string> = {
   acceptable: "قابل قبول",
 };
 
+export const LISTING_STATUS_LABELS: Record<string, string> = {
+  available: "در دسترس",
+  reserved: "رزرو شده",
+  completed: "تکمیل‌شده",
+  inactive: "غیرفعال",
+};
+
 export type Listing = {
   id: number;
   listing_type: ListingType;
@@ -55,4 +62,8 @@ export function getListings(query: ListingQuery = {}) {
   }
   const qs = params.toString();
   return apiFetch<Listing[]>(`/listings/${qs ? `?${qs}` : ""}`);
+}
+
+export function getListing(id: number) {
+  return apiFetch<Listing>(`/listings/${id}`);
 }
