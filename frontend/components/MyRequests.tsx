@@ -21,7 +21,8 @@ type Result = { key: string; items: BookRequest[]; error: string | null };
 const GENERIC_ERROR = "خطایی رخ داد. دوباره تلاش کنید.";
 
 export default function MyRequests() {
-  const { user, loading: authLoading } = useAuth();
+  const { user, status, retry } = useAuth();
+  const authLoading = status === "loading";
   const [tab, setTab] = useState<Tab>("received");
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
@@ -140,10 +141,19 @@ export default function MyRequests() {
             </div>
           )}
 
-          {!authLoading && !user && (
+          {status === "unavailable" && (
+            <div role="alert" className="mb-4 rounded-xl bg-red-50 p-4 text-sm text-red-700">
+              <p>بررسی وضعیت ورود انجام نشد. اتصال یا سرور را بررسی کنید.</p>
+              <button type="button" className="mt-2 underline" onClick={retry}>
+                تلاش دوباره
+              </button>
+            </div>
+          )}
+
+          {status === "anonymous" && (
             <div className="space-y-3 rounded-2xl bg-white p-5">
               <p className="text-sm">برای دیدن درخواست‌ها ابتدا وارد حساب خود شوید.</p>
-              <Link href="/login" className="header-button inline-block">
+              <Link href="/login?next=%2Frequests" className="header-button inline-block">
                 ورود یا ثبت‌نام
               </Link>
             </div>

@@ -5,7 +5,8 @@ import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 
 export default function SiteHeader({ homeLinks = false }: { homeLinks?: boolean }) {
-  const { user, loading, logout } = useAuth();
+  const { user, status, logout, retry } = useAuth();
+  const loading = status === "loading";
   const pathname = usePathname();
 
   return (
@@ -32,6 +33,13 @@ export default function SiteHeader({ homeLinks = false }: { homeLinks?: boolean 
             <span>{user.full_name}</span>
             <button type="button" onClick={logout} className="underline">
               خروج
+            </button>
+          </div>
+        ) : status === "unavailable" ? (
+          <div role="alert" className="flex items-center gap-3 text-sm">
+            <span>وضعیت ورود بررسی نشد.</span>
+            <button type="button" onClick={retry} className="underline">
+              تلاش دوباره
             </button>
           </div>
         ) : (
