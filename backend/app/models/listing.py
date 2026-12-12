@@ -40,3 +40,8 @@ class Listing(Base):
     owner: Mapped["User"] = relationship(back_populates="listings")
     images: Mapped[list["BookImage"]] = relationship(back_populates="listing")
     requests: Mapped[list["BookRequest"]] = relationship(back_populates="listing")
+    changes: Mapped[list["ListingChange"]] = relationship(
+    back_populates="listing",
+    cascade="all, delete-orphan",
+    order_by="ListingChange.created_at.desc()",
+    )

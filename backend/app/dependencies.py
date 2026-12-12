@@ -1,9 +1,11 @@
 
 import jwt
 
+from datetime import datetime, timedelta, timezone
+
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from sqlalchemy import select
+from sqlalchemy import select, update, or_
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -14,6 +16,7 @@ bearer_scheme = HTTPBearer(
     scheme_name="BearerAuth",
     auto_error=True
 )
+
 
 def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
@@ -48,4 +51,38 @@ def get_current_user(
             detail="User not found or inactive",
         )
 
+    # ثبت آخرین فعالیت کاربر، حداکثر هر ۵ دقیقه یک‌بار
+    now = datetime.now(timezone.utc)
+    five_minutes_ago = now - timedelta(minutes=5)
+
+    result = db.execute(
+        update(User)
+        .where(
+            User.id == user.id,
+            or_(
+                User.last_seen_at.is_(None),
+                User.last_seen_at <= five_minutes_ago,
+            ),
+        )
+        .values(last_seen_at=now)
+        .execution_options(synchronize_session=False)
+    )
+
+    if result.rowcount and result.rowcount > 0:
+        db.commit()
+        user.last_seen_at = now
+
     return user
+
+
+def get_admin_user(
+    current_user: User = Depends(get_current_user),
+) -> User:
+
+    if not current_user.is_admin:
+        raise HTTPException(
+            status_code=403,
+            detail="Admin access required",
+        )
+
+    return current_user

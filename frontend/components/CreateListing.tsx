@@ -1,3 +1,4 @@
+
 "use client";
 
 import Link from "next/link";
@@ -25,11 +26,6 @@ function toEnglishDigits(value: string) {
     .replace(/[٠-٩]/g, (d) => String(ARABIC_DIGITS.indexOf(d)));
 }
 
-function emptyToNull(value: string) {
-  const trimmed = value.trim();
-  return trimmed === "" ? null : trimmed;
-}
-
 const field =
   "w-full rounded-xl border border-black/10 bg-white px-4 py-3 text-sm outline-none focus:border-black/40";
 const label = "mb-1 block text-sm";
@@ -55,36 +51,62 @@ export default function CreateListing() {
     setError(null);
 
     const cleanTitle = title.trim();
+    const cleanAuthor = author.trim();
+    const cleanPublisher = publisher.trim();
+    const cleanIsbn = toEnglishDigits(isbn.trim());
+    const yearText = toEnglishDigits(year.trim());
+
     if (cleanTitle.length < 2) {
       setError("عنوان کتاب باید حداقل ۲ نویسه باشد.");
       return;
     }
 
-    let publicationYear: number | null = null;
-    const yearText = toEnglishDigits(year.trim());
-    if (yearText !== "") {
-      publicationYear = Number(yearText);
-      if (!/^\d+$/.test(yearText) || publicationYear < 0 || publicationYear > 2100) {
-        setError("سال انتشار باید عددی بین ۰ تا ۲۱۰۰ باشد.");
-        return;
-      }
+    if (!cleanAuthor || !cleanPublisher || !cleanIsbn || !yearText) {
+      setError("لطفاً نویسنده، ناشر، سال انتشار و شابک را تکمیل کنید.");
+      return;
+    }
+
+    const publicationYear = Number(yearText);
+
+    if (
+      !/^\d+$/.test(yearText) ||
+      !Number.isInteger(publicationYear) ||
+      publicationYear < 0 ||
+      publicationYear > 2100
+    ) {
+      setError("سال انتشار باید عددی بین ۰ تا ۲۱۰۰ باشد.");
+      return;
     }
 
     setSubmitting(true);
-    try {
+    try
+     {
       const created = await createListing({
-        title: cleanTitle,
-        author: emptyToNull(author),
-        isbn: emptyToNull(toEnglishDigits(isbn)),
-        publisher: emptyToNull(publisher),
-        publication_year: publicationYear,
-        description: emptyToNull(description),
-        listing_type: listingType,
-        condition,
-      });
-      router.push(`/books/${created.id}`);
+  title: cleanTitle,
+  author: cleanAuthor,
+  isbn: cleanIsbn,
+  publisher: cleanPublisher,
+  publication_year: publicationYear,
+  description: description.trim() || null,
+  listing_type: listingType,
+  condition,
+});
+
+setTitle("");
+setAuthor("");
+setIsbn("");
+setPublisher("");
+setYear("");
+setDescription("");
+setSubmitting(false);
+
+router.replace(`/books/${created.id}`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "خطایی رخ داد. دوباره تلاش کنید.");
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "خطایی رخ داد. دوباره تلاش کنید."
+      );
       setSubmitting(false);
     }
   }
@@ -98,9 +120,12 @@ export default function CreateListing() {
           <Link href="/books" className="mb-8 inline-block text-sm text-[var(--purple)]">
             → بازگشت به فهرست کتاب‌ها
           </Link>
+
           <h1 className="mb-6 text-3xl font-black">ثبت آگهی کتاب</h1>
 
-          {authLoading && <div className="h-64 animate-pulse rounded-2xl bg-black/5" aria-busy="true" />}
+          {authLoading && (
+            <div className="h-64 animate-pulse rounded-2xl bg-black/5" aria-busy="true" />
+          )}
 
           {!authLoading && !user && (
             <div className="space-y-3 rounded-2xl bg-white p-5">
@@ -117,7 +142,14 @@ export default function CreateListing() {
                 <label htmlFor="title" className={label}>
                   عنوان کتاب *
                 </label>
-                <input id="title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} required className={field} />
+                <input
+                  id="title"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  maxLength={200}
+                  required
+                  className={field}
+                />
               </div>
 
               <div className="grid gap-5 sm:grid-cols-2">
@@ -125,7 +157,13 @@ export default function CreateListing() {
                   <label htmlFor="listing-type" className={label}>
                     نوع آگهی *
                   </label>
-                  <select id="listing-type" value={listingType} onChange={(e) => setListingType(e.target.value as ListingType)} className={field}>
+                  <select
+                    id="listing-type"
+                    value={listingType}
+                    onChange={(e) => setListingType(e.target.value as ListingType)}
+                    required
+                    className={field}
+                  >
                     {LISTING_TYPES.map((t) => (
                       <option key={t} value={t}>
                         {LISTING_TYPE_LABELS[t]}
@@ -133,11 +171,18 @@ export default function CreateListing() {
                     ))}
                   </select>
                 </div>
+
                 <div>
                   <label htmlFor="condition" className={label}>
                     وضعیت کتاب *
                   </label>
-                  <select id="condition" value={condition} onChange={(e) => setCondition(e.target.value as BookCondition)} className={field}>
+                  <select
+                    id="condition"
+                    value={condition}
+                    onChange={(e) => setCondition(e.target.value as BookCondition)}
+                    required
+                    className={field}
+                  >
                     {CONDITIONS.map((c) => (
                       <option key={c} value={c}>
                         {CONDITION_LABELS[c]}
@@ -150,27 +195,60 @@ export default function CreateListing() {
               <div className="grid gap-5 sm:grid-cols-2">
                 <div>
                   <label htmlFor="author" className={label}>
-                    نویسنده
+                    نویسنده *
                   </label>
-                  <input id="author" value={author} onChange={(e) => setAuthor(e.target.value)} maxLength={150} className={field} />
+                  <input
+                    id="author"
+                    value={author}
+                    onChange={(e) => setAuthor(e.target.value)}
+                    maxLength={150}
+                    required
+                    className={field}
+                  />
                 </div>
+
                 <div>
                   <label htmlFor="publisher" className={label}>
-                    ناشر
+                    ناشر *
                   </label>
-                  <input id="publisher" value={publisher} onChange={(e) => setPublisher(e.target.value)} maxLength={150} className={field} />
+                  <input
+                    id="publisher"
+                    value={publisher}
+                    onChange={(e) => setPublisher(e.target.value)}
+                    maxLength={150}
+                    required
+                    className={field}
+                  />
                 </div>
+
                 <div>
                   <label htmlFor="year" className={label}>
-                    سال انتشار
+                    سال انتشار *
                   </label>
-                  <input id="year" value={year} onChange={(e) => setYear(e.target.value)} inputMode="numeric" maxLength={4} className={field} />
+                  <input
+                    id="year"
+                    value={year}
+                    onChange={(e) => setYear(e.target.value)}
+                    inputMode="numeric"
+                    maxLength={4}
+                    required
+                    className={field}
+                  />
                 </div>
+
                 <div>
                   <label htmlFor="isbn" className={label}>
-                    شابک
+                    شابک *
                   </label>
-                  <input id="isbn" value={isbn} onChange={(e) => setIsbn(e.target.value)} dir="ltr" maxLength={20} className={field} />
+                  <input
+                    id="isbn"
+                    value={isbn}
+                    onChange={(e) => setIsbn(e.target.value)}
+                    dir="ltr"
+                    maxLength={20}
+                    required
+                    className={field}
+                  />
                 </div>
               </div>
 
@@ -178,7 +256,13 @@ export default function CreateListing() {
                 <label htmlFor="description" className={label}>
                   توضیحات
                 </label>
-                <textarea id="description" value={description} onChange={(e) => setDescription(e.target.value)} rows={4} className={field} />
+                <textarea
+                  id="description"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  rows={4}
+                  className={field}
+                />
               </div>
 
               <p className="text-xs text-[var(--muted)]">
@@ -191,7 +275,11 @@ export default function CreateListing() {
                 </p>
               )}
 
-              <button type="submit" disabled={submitting} className="header-button disabled:opacity-60">
+              <button
+                type="submit"
+                disabled={submitting}
+                className="header-button disabled:opacity-60"
+              >
                 {submitting ? "در حال ثبت…" : "ثبت آگهی"}
               </button>
             </form>

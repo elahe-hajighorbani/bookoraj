@@ -57,14 +57,15 @@ export type ListingQuery = {
 
 export type ListingCreateInput = {
   title: string;
-  author: string | null;
-  isbn: string | null;
-  publisher: string | null;
-  publication_year: number | null;
+  author: string;
+  isbn: string;
+  publisher: string;
+  publication_year: number;
   description: string | null;
   listing_type: ListingType;
   condition: BookCondition;
 };
+
 
 export function getListings(query: ListingQuery = {}) {
   const params = new URLSearchParams();
