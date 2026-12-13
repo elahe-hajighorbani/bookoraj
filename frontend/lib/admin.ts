@@ -1,0 +1,351 @@
+
+import { apiFetch, apiFetchBlob } from "@/lib/api";
+
+// ==================== USERS ====================
+
+export type AdminUser = {
+  id: number;
+  full_name: string;
+  phone_number: string;
+  student_number: string | null;
+  is_active: boolean;
+  is_admin: boolean;
+  created_at: string;
+  last_seen_at: string | null;
+};
+
+export type AdminUsersResponse = {
+  items: AdminUser[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+// ==================== LISTINGS ====================
+
+export type AdminListingStatus =
+  | "available"
+  | "reserved"
+  | "completed"
+  | "inactive";
+
+export type AdminListing = {
+  id: number;
+  title: string;
+  author: string | null;
+  owner_id: number;
+  owner_name: string;
+  listing_type: "exchange" | "donation" | "loan";
+  condition: "new" | "like_new" | "good" | "acceptable";
+  status: AdminListingStatus;
+  created_at: string;
+};
+
+export type AdminListingsResponse = {
+  items: AdminListing[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+// ==================== REPORTS ====================
+
+export type AdminReportStatus =
+  | "pending"
+  | "reviewed"
+  | "dismissed";
+
+export type AdminReport = {
+  id: number;
+  message_id: number;
+  conversation_id: number;
+  message_content: string | null;
+  message_type: "text" | "image" | "voice";
+  message_created_at: string;
+  message_deleted_at: string | null;
+  sender: {
+    id: number;
+    full_name: string;
+  };
+  reporter: {
+    id: number;
+    full_name: string;
+  };
+  reason: string;
+  description: string | null;
+  status: AdminReportStatus;
+  created_at: string;
+};
+
+export type AdminReportsResponse = {
+  items: AdminReport[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type AdminReportAttachment = {
+  id: number;
+  file_type: "image" | "voice";
+  original_filename: string;
+  mime_type: string;
+  size_bytes: number;
+  duration_seconds: number | null;
+  url: string;
+};
+
+export type AdminReportContextMessage = {
+  id: number;
+  content: string | null;
+  message_type: "text" | "image" | "voice";
+  created_at: string;
+  deleted_at: string | null;
+  sender: {
+    id: number;
+    full_name: string;
+  };
+  is_reported: boolean;
+  attachments: AdminReportAttachment[];
+};
+
+export type AdminReportContextResponse = {
+  report_id: number;
+  conversation_id: number;
+  reported_message_id: number;
+  messages: AdminReportContextMessage[];
+};
+
+// ==================== REQUESTS ====================
+
+export type AdminRequestStatus =
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "cancelled"
+  | "completed";
+
+export type AdminListingType =
+  | "exchange"
+  | "donation"
+  | "loan";
+
+export type AdminRequest = {
+  id: number;
+  listing_id: number;
+  conversation_id: number | null;
+  status: AdminRequestStatus;
+  message: string | null;
+  created_at: string;
+  listing_type: AdminListingType;
+  listing_status: AdminListingStatus;
+  owner_confirmed_completion: boolean;
+  requester_confirmed_completion: boolean;
+  book: {
+    title: string;
+    author: string | null;
+  };
+  requester: {
+    id: number;
+    full_name: string;
+  };
+  owner: {
+    id: number;
+    full_name: string;
+  };
+};
+
+export type AdminRequestsResponse = {
+  items: AdminRequest[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type AdminRequestDetails = AdminRequest & {
+  condition: string | null;
+};
+
+export type AdminCancelRequestResponse = {
+  message: string;
+  request_id: number;
+  status: AdminRequestStatus;
+  listing_status: AdminListingStatus;
+};
+
+// ==================== USER API ====================
+
+export async function getAdminUsers(params: {
+  q?: string;
+  is_active?: boolean;
+  limit?: number;
+  offset?: number;
+}) {
+  const searchParams = new URLSearchParams();
+
+  if (params.q) {
+    searchParams.set("q", params.q);
+  }
+
+  if (params.is_active !== undefined) {
+    searchParams.set("is_active", String(params.is_active));
+  }
+
+  searchParams.set("limit", String(params.limit ?? 20));
+  searchParams.set("offset", String(params.offset ?? 0));
+
+  return apiFetch<AdminUsersResponse>(
+    `/admin/users?${searchParams.toString()}`
+  );
+}
+
+export async function updateAdminUserStatus(
+  userId: number,
+  is_active: boolean
+) {
+  return apiFetch<{ message: string; user: AdminUser }>(
+    `/admin/users/${userId}/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ is_active }),
+    }
+  );
+}
+
+// ==================== LISTING API ====================
+
+export async function getAdminListings(params: {
+  q?: string;
+  status?: AdminListingStatus;
+  limit?: number;
+  offset?: number;
+}) {
+  const searchParams = new URLSearchParams();
+
+  if (params.q) {
+    searchParams.set("q", params.q);
+  }
+
+  if (params.status) {
+    searchParams.set("status", params.status);
+  }
+
+  searchParams.set("limit", String(params.limit ?? 20));
+  searchParams.set("offset", String(params.offset ?? 0));
+
+  return apiFetch<AdminListingsResponse>(
+    `/admin/listings?${searchParams.toString()}`
+  );
+}
+
+export async function updateAdminListingStatus(
+  listingId: number,
+  status: "available" | "inactive"
+) {
+  return apiFetch<{
+    message: string;
+    listing_id: number;
+    status: AdminListingStatus;
+  }>(`/admin/listings/${listingId}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  });
+}
+
+// ==================== REPORT API ====================
+
+export async function getAdminReports(params: {
+  status?: AdminReportStatus;
+  limit?: number;
+  offset?: number;
+}) {
+  const searchParams = new URLSearchParams();
+
+  if (params.status) {
+    searchParams.set("status", params.status);
+  }
+
+  searchParams.set("limit", String(params.limit ?? 20));
+  searchParams.set("offset", String(params.offset ?? 0));
+
+  return apiFetch<AdminReportsResponse>(
+    `/admin/reports?${searchParams.toString()}`
+  );
+}
+
+export async function getAdminReportContext(reportId: number) {
+  return apiFetch<AdminReportContextResponse>(
+    `/admin/reports/${reportId}/context`
+  );
+}
+
+export async function getAdminReportAttachment(
+  attachmentId: number
+): Promise<Blob> {
+  return apiFetchBlob(
+    `/admin/reports/attachments/${attachmentId}`
+  );
+}
+
+export async function updateAdminReportStatus(
+  reportId: number,
+  status: AdminReportStatus
+) {
+  return apiFetch<{
+    message: string;
+    id: number;
+    status: AdminReportStatus;
+  }>(`/admin/reports/${reportId}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  });
+}
+
+// ==================== REQUEST API ====================
+
+export async function getAdminRequests(params: {
+  q?: string;
+  status?: AdminRequestStatus;
+  listing_type?: AdminListingType;
+  limit?: number;
+  offset?: number;
+}) {
+  const searchParams = new URLSearchParams();
+
+  if (params.q) {
+    searchParams.set("q", params.q);
+  }
+
+  if (params.status) {
+    searchParams.set("status", params.status);
+  }
+
+  if (params.listing_type) {
+    searchParams.set("listing_type", params.listing_type);
+  }
+
+  searchParams.set("limit", String(params.limit ?? 20));
+  searchParams.set("offset", String(params.offset ?? 0));
+
+  return apiFetch<AdminRequestsResponse>(
+    `/admin/requests?${searchParams.toString()}`
+  );
+}
+
+export async function getAdminRequestDetails(requestId: number) {
+  return apiFetch<AdminRequestDetails>(
+    `/admin/requests/${requestId}`
+  );
+}
+
+export async function cancelAdminRequest(
+  requestId: number,
+  reason: string
+) {
+  return apiFetch<AdminCancelRequestResponse>(
+    `/admin/requests/${requestId}/cancel`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ reason: reason.trim() }),
+    }
+  );
+}

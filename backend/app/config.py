@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5433
     APP_ENV: str = "development"
+    ENABLE_TEST_LOGIN: bool = False
     # Redis configuration
     REDIS_HOST: str = "localhost"
     REDIS_PORT: int = 6380
@@ -45,5 +46,8 @@ class Settings(BaseSettings):
             database=self.POSTGRES_DB,
         )
 
+    @property
+    def test_login_enabled(self) -> bool:
+        return self.ENABLE_TEST_LOGIN and self.APP_ENV.lower() != "production"
 
 settings = Settings()
