@@ -41,3 +41,20 @@ Thumbs.db
 
 project-structure.txt
 backend/uploads/
+
+# Python cache
+.ruff_cache/
+
+# Next.js / Vercel
+.vercel/
+coverage/
+
+# Local databases and backups
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.backup
+
+# Backend media
+backend/media/
