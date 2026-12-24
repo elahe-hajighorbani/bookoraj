@@ -40,11 +40,33 @@ const typeLabels: Record<AdminListingType, string> = {
   loan: "امانت",
 };
 
-function formatDate(value: string) {
+const listingStatusLabels: Record<string, string> = {
+  available: "در دسترس",
+  reserved: "رزروشده",
+  completed: "تکمیل‌شده",
+  inactive: "غیرفعال",
+};
+
+const conditionLabels: Record<string, string> = {
+  new: "نو",
+  like_new: "در حد نو",
+  good: "خوب",
+  acceptable: "قابل قبول",
+};
+
+function formatDate(value: string | null | undefined) {
+  if (!value) return "ثبت نشده";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "تاریخ نامعتبر";
+  }
+
   return new Intl.DateTimeFormat("fa-IR", {
     dateStyle: "short",
     timeStyle: "short",
-  }).format(new Date(value));
+  }).format(date);
 }
 
 export default function AdminRequestsPage() {
@@ -100,8 +122,52 @@ export default function AdminRequestsPage() {
   }, [search, status, listingType, page]);
 
   useEffect(() => {
-    void loadRequests();
-  }, [loadRequests]);
+    let cancelled = false;
+
+    async function fetchRequests() {
+      setLoading(true);
+
+      try {
+        const result = await getAdminRequests({
+          q: search.trim() || undefined,
+          status: status === "all" ? undefined : status,
+          listing_type:
+            listingType === "all" ? undefined : listingType,
+          limit: PAGE_SIZE,
+          offset: page * PAGE_SIZE,
+        });
+
+        if (cancelled) return;
+
+        setRequests(result.items);
+        setTotal(result.total);
+        setError("");
+      } catch (err) {
+        if (cancelled) return;
+
+        const message =
+          err instanceof Error
+            ? err.message
+            : "خطا در دریافت درخواست‌ها";
+
+        setError(
+          message.includes("403")
+            ? "شما دسترسی مدیر سیستم را ندارید."
+            : message
+        );
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void fetchRequests();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [search, status, listingType, page]);
 
   async function openDetails(request: AdminRequest) {
     setSelectedRequest(null);
@@ -159,13 +225,39 @@ export default function AdminRequestsPage() {
     setCancelError("");
 
     try {
-      await cancelAdminRequest(cancelTarget.id, reason);
+      const result = await cancelAdminRequest(cancelTarget.id, reason);
 
       setCancelTarget(null);
       setCancelReason("");
-      setSelectedRequest(null);
 
+    // به‌روزرسانی فهرست درخواست‌ها
       await loadRequests();
+
+    // دریافت مجدد جزئیات درخواست لغوشده
+      try {
+        const updatedRequest = await getAdminRequestDetails(result.id);
+        setSelectedRequest(updatedRequest);
+      } catch {
+      // لغو موفق بوده؛ فقط دریافت جزئیات مجدداً انجام نشده است.
+        setSelectedRequest((previous) => {
+         if (!previous || previous.id !== result.id) return previous;
+
+          return {
+            ...previous,
+            status: "cancelled",
+            listing_status: result.listing_status,
+            admin_cancelled_by_id: result.admin_cancelled_by_id,
+            admin_cancellation_reason: result.admin_cancellation_reason,
+            admin_cancelled_at: result.admin_cancelled_at,
+            admin_cancelled_by: {
+              id: result.admin_cancelled_by_id,
+              full_name: result.admin_cancelled_by,
+            },
+          };
+        });
+
+        setError("درخواست لغو شد، اما دریافت مجدد جزئیات با مشکل مواجه شد.");
+      }
     } catch (err) {
       setCancelError(
         err instanceof Error
@@ -226,6 +318,7 @@ export default function AdminRequestsPage() {
               id="request-search"
               value={search}
               onChange={(event) => {
+                setLoading(true);
                 setSearch(event.target.value);
                 setPage(0);
               }}
@@ -250,6 +343,7 @@ export default function AdminRequestsPage() {
                 <button
                   key={value}
                   onClick={() => {
+                    setLoading(true);
                     setStatus(value);
                     setPage(0);
                   }}
@@ -279,6 +373,7 @@ export default function AdminRequestsPage() {
                 <button
                   key={value}
                   onClick={() => {
+                    setLoading(true);
                     setListingType(value);
                     setPage(0);
                   }}
@@ -398,7 +493,10 @@ export default function AdminRequestsPage() {
           <div className="flex gap-2">
             <button
               disabled={page === 0 || loading}
-              onClick={() => setPage((current) => current - 1)}
+              onClick={() => {
+                setLoading(true);
+                setPage((current) => current - 1);
+              }}
               className="rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-40"
             >
               قبلی
@@ -406,7 +504,10 @@ export default function AdminRequestsPage() {
 
             <button
               disabled={page + 1 >= totalPages || loading}
-              onClick={() => setPage((current) => current + 1)}
+              onClick={() => {
+                setLoading(true);
+                setPage((current) => current + 1);
+              }}
               className="rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-40"
             >
               بعدی
@@ -483,7 +584,10 @@ export default function AdminRequestsPage() {
 
                   <div>
                     <p className="mb-1 text-gray-500">وضعیت آگهی</p>
-                    <p>{selectedRequest.listing_status}</p>
+                    <p>
+                      {listingStatusLabels[selectedRequest.listing_status] ??
+                        selectedRequest.listing_status}
+                    </p>
                   </div>
 
                   <div>
@@ -499,7 +603,12 @@ export default function AdminRequestsPage() {
 
                   <div>
                     <p className="mb-1 text-gray-500">وضعیت کتاب</p>
-                    <p>{selectedRequest.condition || "ثبت نشده"}</p>
+                    <p>
+                      {selectedRequest.condition
+                        ? conditionLabels[selectedRequest.condition] ??
+                          selectedRequest.condition
+                        : "ثبت نشده"}
+                    </p>
                   </div>
                 </section>
 
@@ -537,6 +646,49 @@ export default function AdminRequestsPage() {
                   <p className="mb-1 text-gray-500">تاریخ ثبت درخواست</p>
                   <p>{formatDate(selectedRequest.created_at)}</p>
                 </section>
+
+                {selectedRequest.status === "cancelled" && (
+                  <section className="space-y-3 rounded-xl border border-red-200 bg-red-50 p-4">
+                    <h3 className="font-bold text-red-800">
+                      سابقه لغو درخواست
+                    </h3>
+
+                    <div>
+                      <p className="mb-1 text-red-700/70">
+                        مدیر لغوکننده
+                      </p>
+                      {selectedRequest.admin_cancelled_by ? (
+                        <Link
+                          href={`/admin/users/${selectedRequest.admin_cancelled_by.id}`}
+                          className="font-medium text-red-800 hover:underline"
+                        >
+                          {selectedRequest.admin_cancelled_by.full_name}
+                        </Link>
+                      ) : (
+                        <p className="text-red-800">
+                          {selectedRequest.admin_cancelled_by_id
+                            ? `مدیر شماره ${selectedRequest.admin_cancelled_by_id}`
+                            : "اطلاعات مدیر ثبت نشده است."}
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <p className="mb-1 text-red-700/70">دلیل لغو</p>
+                      <p className="whitespace-pre-wrap break-words leading-7 text-red-900">
+                        {selectedRequest.admin_cancellation_reason ||
+                          "دلیلی ثبت نشده است."}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="mb-1 text-red-700/70">زمان لغو</p>
+                      <p className="text-red-900">
+                        {formatDate(selectedRequest.admin_cancelled_at)}
+                      </p>
+                    </div>
+                  </section>
+                )}
 
                 {(selectedRequest.status === "pending" ||
                   selectedRequest.status === "approved") && (

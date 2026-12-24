@@ -29,6 +29,7 @@ import {
   type Conversation,
   type ChatMessageReportReason,
 } from "@/lib/chat";
+import LocationAgreementPanel from "@/components/LocationAgreementPanel";
 
 function formatTime(value: string) {
   return new Date(value).toLocaleTimeString("fa-IR", {
@@ -630,6 +631,7 @@ function ChatContent({
                     ))}
                   </div>
                 </section>
+                
               )}
 
               <section

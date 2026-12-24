@@ -1,5 +1,6 @@
 
 "use client";
+
 import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -44,7 +45,9 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
-function getMessageTypeLabel(type: AdminReportContextMessage["message_type"]) {
+function getMessageTypeLabel(
+  type: AdminReportContextMessage["message_type"]
+) {
   switch (type) {
     case "image":
       return "پیام تصویری";
@@ -63,9 +66,8 @@ export default function AdminReportsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [updatingId, setUpdatingId] = useState<number | null>(null);
-  const [selectedReport, setSelectedReport] = useState<AdminReport | null>(
-    null
-  );
+  const [selectedReport, setSelectedReport] =
+    useState<AdminReport | null>(null);
 
   const [contextMessages, setContextMessages] = useState<
     AdminReportContextMessage[]
@@ -80,35 +82,7 @@ export default function AdminReportsPage() {
     Record<number, string>
   >({});
 
-const loadReports = useCallback(async () => {
-  try {
-    const result = await getAdminReports({
-      status: filter === "all" ? undefined : filter,
-      limit: PAGE_SIZE,
-      offset: page * PAGE_SIZE,
-    });
-
-    setReports(result.items);
-    setTotal(result.total);
-    setError("");
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "خطا در دریافت گزارش‌ها";
-
-    setError(
-      message.includes("403")
-        ? "شما دسترسی مدیر سیستم را ندارید."
-        : message
-    );
-  } finally {
-    setLoading(false);
-  }
-}, [filter, page]);
-
-useEffect(() => {
-  let cancelled = false;
-
-  async function fetchReports() {
+  const loadReports = useCallback(async () => {
     try {
       const result = await getAdminReports({
         status: filter === "all" ? undefined : filter,
@@ -116,16 +90,14 @@ useEffect(() => {
         offset: page * PAGE_SIZE,
       });
 
-      if (cancelled) return;
-
       setReports(result.items);
       setTotal(result.total);
       setError("");
     } catch (err) {
-      if (cancelled) return;
-
       const message =
-        err instanceof Error ? err.message : "خطا در دریافت گزارش‌ها";
+        err instanceof Error
+          ? err.message
+          : "خطا در دریافت گزارش‌ها";
 
       setError(
         message.includes("403")
@@ -133,62 +105,97 @@ useEffect(() => {
           : message
       );
     } finally {
-      if (!cancelled) {
-        setLoading(false);
+      setLoading(false);
+    }
+  }, [filter, page]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function fetchReports() {
+      try {
+        const result = await getAdminReports({
+          status: filter === "all" ? undefined : filter,
+          limit: PAGE_SIZE,
+          offset: page * PAGE_SIZE,
+        });
+
+        if (cancelled) return;
+
+        setReports(result.items);
+        setTotal(result.total);
+        setError("");
+      } catch (err) {
+        if (cancelled) return;
+
+        const message =
+          err instanceof Error
+            ? err.message
+            : "خطا در دریافت گزارش‌ها";
+
+        setError(
+          message.includes("403")
+            ? "شما دسترسی مدیر سیستم را ندارید."
+            : message
+        );
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     }
-  }
 
-  void fetchReports();
+    void fetchReports();
 
-  return () => {
-    cancelled = true;
-  };
-}, [filter, page]);
+    return () => {
+      cancelled = true;
+    };
+  }, [filter, page]);
+
   // دریافت پیام‌های اطراف پیام گزارش‌شده
-const selectedReportId = selectedReport?.id;
+  const selectedReportId = selectedReport?.id;
 
-useEffect(() => {
-  if (selectedReportId === undefined) {
-    setContextLoading(false);
-    return;
-  }
-
-  let cancelled = false;
-
-  const loadContext = async () => {
-    setContextLoading(true);
-    setContextError("");
-
-    try {
-      const result = await getAdminReportContext(selectedReportId);
-
-      if (cancelled) return;
-
-      setContextMessages(result.messages);
-    } catch (error) {
-      if (cancelled) return;
-
-      setContextError(
-        error instanceof Error
-          ? error.message
-          : "دریافت سابقه گفتگو انجام نشد."
-      );
-
-      console.error("Failed to load report context:", error);
-    } finally {
-      if (!cancelled) {
-        setContextLoading(false);
-      }
+  useEffect(() => {
+    if (selectedReportId === undefined) {
+      return;
     }
-  };
 
-  void loadContext();
+    let cancelled = false;
 
-  return () => {
-    cancelled = true;
-  };
-}, [selectedReportId]);
+    const loadContext = async () => {
+      setContextLoading(true);
+      setContextError("");
+
+      try {
+        const result = await getAdminReportContext(selectedReportId);
+
+        if (cancelled) return;
+
+        setContextMessages(result.messages);
+      } catch (err) {
+        if (cancelled) return;
+
+        setContextError(
+          err instanceof Error
+            ? err.message
+            : "دریافت سابقه گفتگو انجام نشد."
+        );
+
+        console.error("Failed to load report context:", err);
+      } finally {
+        if (!cancelled) {
+          setContextLoading(false);
+        }
+      }
+    };
+
+    void loadContext();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedReportId]);
+
   // دریافت فایل‌های صوتی و تصویری با توکن احراز هویت مدیر
   useEffect(() => {
     let cancelled = false;
@@ -334,7 +341,9 @@ useEffect(() => {
         </div>
 
         <div className="mb-5 rounded-2xl border border-[#eadfce] bg-white p-5">
-          <p className="mb-3 text-sm font-medium">فیلتر وضعیت گزارش‌ها</p>
+          <p className="mb-3 text-sm font-medium">
+            فیلتر وضعیت گزارش‌ها
+          </p>
 
           <div className="flex flex-wrap gap-2">
             {(

@@ -13,7 +13,11 @@ export type ListingUpdateInput = {
   description?: string | null;
 };
 
-export const getMyListings = () => apiFetch<Listing[]>("/listings/my");
+export const getMyListings = () =>
+  apiFetch<Listing[]>("/listings/my");
+
+export const getMyPaidListings = () =>
+  apiFetch<Listing[]>("/listings/my/paid");
 
 export const updateListing = (id: number, changes: ListingUpdateInput) =>
   apiFetch<Listing>(`/listings/${id}`, {

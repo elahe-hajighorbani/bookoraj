@@ -25,20 +25,20 @@ export default function AdminUsersPage() {
   const [updatingId, setUpdatingId] = useState<number | null>(null);
 
   const loadUsers = useCallback(async () => {
+    setLoading(true);
+    setError("");
+
     try {
       const result = await getAdminUsers({
         q: search,
         is_active:
-          filter === "all"
-            ? undefined
-            : filter === "active",
+          filter === "all" ? undefined : filter === "active",
         limit: PAGE_SIZE,
         offset: page * PAGE_SIZE,
       });
 
       setUsers(result.items);
       setTotal(result.total);
-      setError("");
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "خطا در دریافت کاربران";
@@ -57,13 +57,14 @@ export default function AdminUsersPage() {
     let cancelled = false;
 
     async function fetchUsers() {
+      setLoading(true);
+      setError("");
+
       try {
         const result = await getAdminUsers({
           q: search,
           is_active:
-            filter === "all"
-              ? undefined
-              : filter === "active",
+            filter === "all" ? undefined : filter === "active",
           limit: PAGE_SIZE,
           offset: page * PAGE_SIZE,
         });
@@ -72,7 +73,6 @@ export default function AdminUsersPage() {
 
         setUsers(result.items);
         setTotal(result.total);
-        setError("");
       } catch (err) {
         if (cancelled) return;
 
@@ -85,9 +85,7 @@ export default function AdminUsersPage() {
             : message
         );
       } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
+        if (!cancelled) setLoading(false);
       }
     }
 
@@ -136,13 +134,9 @@ export default function AdminUsersPage() {
 
   return (
     <main className="min-h-screen bg-[#faf8f4] text-[#2c1810]">
-      {/* هدر پنل مدیریت */}
       <header className="border-b border-[#eadfce] bg-white">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-4">
-          <Link
-            href="/"
-            className="flex items-center gap-2 text-xl font-bold"
-          >
+          <Link href="/" className="flex items-center gap-2 text-xl font-bold">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#DAAA63]">
               ب
             </span>
@@ -168,13 +162,11 @@ export default function AdminUsersPage() {
           </p>
         </div>
 
-        {/* تعداد کاربران */}
         <div className="mb-6 rounded-2xl border border-[#eadfce] bg-white p-5">
           <p className="text-sm text-gray-500">تعداد کل کاربران</p>
           <p className="mt-2 text-3xl font-bold">{total}</p>
         </div>
 
-        {/* جست‌وجو و فیلتر */}
         <div className="mb-5 rounded-2xl border border-[#eadfce] bg-white p-5">
           <form
             onSubmit={handleSearch}
@@ -221,14 +213,12 @@ export default function AdminUsersPage() {
           </div>
         </div>
 
-        {/* پیام خطا */}
         {error && (
           <div className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
             {error}
           </div>
         )}
 
-        {/* جدول کاربران */}
         <div className="overflow-hidden rounded-2xl border border-[#eadfce] bg-white">
           {loading ? (
             <p className="p-8 text-center text-gray-500">
@@ -254,10 +244,7 @@ export default function AdminUsersPage() {
 
                 <tbody>
                   {users.map((user) => (
-                    <tr
-                      key={user.id}
-                      className="border-t border-gray-100"
-                    >
+                    <tr key={user.id} className="border-t border-gray-100">
                       <td className="p-4 font-medium">
                         <Link
                           href={`/admin/users/${user.id}`}
@@ -293,14 +280,10 @@ export default function AdminUsersPage() {
 
                       <td className="p-4">
                         <button
-                          disabled={
-                            updatingId === user.id || user.is_admin
-                          }
+                          disabled={updatingId === user.id || user.is_admin}
                           onClick={() => handleStatusChange(user)}
                           className={`rounded-lg px-3 py-2 text-xs text-white disabled:cursor-not-allowed disabled:opacity-40 ${
-                            user.is_active
-                              ? "bg-red-600"
-                              : "bg-green-600"
+                            user.is_active ? "bg-red-600" : "bg-green-600"
                           }`}
                         >
                           {updatingId === user.id
@@ -318,7 +301,6 @@ export default function AdminUsersPage() {
           )}
         </div>
 
-        {/* صفحه‌بندی */}
         <div className="mt-5 flex items-center justify-between gap-3">
           <p className="text-sm text-gray-500">
             صفحه {totalPages === 0 ? 0 : page + 1} از {totalPages}

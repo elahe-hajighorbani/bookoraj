@@ -4,19 +4,24 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func, or_
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.config import settings
 from app.database import get_db
 from app.dependencies import get_current_user
+
 from app.models.book import Book
 from app.models.listing import Listing
 from app.models.user import User
 from app.models.request import BookRequest
 from app.models.notification import Notification
 from app.models.listing_change import ListingChange
+from app.models.payment import PaidListingSlot
+
 
 router = APIRouter(prefix="/listings", tags=["Listings"])
 
+MAX_PAID_LISTING_SLOTS = 10
 
 
 class ListingCreate(BaseModel):
@@ -31,7 +36,6 @@ class ListingCreate(BaseModel):
     condition: Literal["new", "like_new", "good", "acceptable"]
 
 
-
 class ListingUpdate(BaseModel):
     listing_type: Literal["exchange", "donation", "loan"] | None = None
     condition: Literal["new", "like_new", "good", "acceptable"] | None = None
@@ -42,6 +46,7 @@ class ListingUpdate(BaseModel):
     publisher: str | None = Field(default=None, min_length=1, max_length=150)
     publication_year: int | None = Field(default=None, ge=0, le=2100)
     description: str | None = None
+
 
 def listing_response(listing: Listing):
     return {
@@ -63,66 +68,137 @@ def listing_response(listing: Listing):
             "id": listing.owner.id,
             "full_name": listing.owner.full_name,
         },
+        "images": [
+            {
+                "id": image.id,
+                "image_type": image.image_type,
+                "image_url": image.image_url,
+                "sort_order": image.sort_order,
+            }
+            for image in sorted(
+                listing.images,
+                key=lambda item: item.sort_order,
+            )
+        ],
     }
 
 
-@router.post("/", status_code=201)
+def listing_load_options():
+    return (
+        joinedload(Listing.book),
+        joinedload(Listing.owner),
+        selectinload(Listing.images),
+    )
+
+
+# --------------------------------------------------
+# ایجاد آگهی
+# --------------------------------------------------
+
+@router.post("/")
 def create_listing(
-    data: ListingCreate,
+    payload: ListingCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     try:
-        normalized_isbn = data.isbn.strip().replace("-", "").replace(" ", "")
-
-        book = db.scalar(
-            select(Book).where(Book.isbn == normalized_isbn)
+        # قفل کاربر برای جلوگیری از ثبت هم‌زمان چند آگهی
+        locked_user = db.scalar(
+            select(User)
+            .where(User.id == current_user.id)
+            .with_for_update()
         )
 
-        if book is not None:
-            same_metadata = (
-                book.title.strip().casefold() == data.title.strip().casefold()
-                and book.author.strip().casefold() == data.author.strip().casefold()
-                and book.publisher.strip().casefold() == data.publisher.strip().casefold()
-                and book.publication_year == data.publication_year
+        if locked_user is None:
+            raise HTTPException(404, "User not found")
+
+        # شمارش آگهی‌های فعال
+        active_count = db.scalar(
+            select(func.count(Listing.id)).where(
+                Listing.owner_id == current_user.id,
+                Listing.status.in_(["available", "reserved"]),
+            )
+        ) or 0
+
+        # حداکثر ظرفیت: ۳ رایگان + ۱۰ خریداری‌شده
+        max_active_listings = (
+            settings.FREE_LISTING_LIMIT + MAX_PAID_LISTING_SLOTS
+        )
+
+        if active_count >= max_active_listings:
+            raise HTTPException(
+                status_code=409,
+                detail="به حداکثر تعداد آگهی فعال رسیده‌اید.",
             )
 
-            if not same_metadata:
+        paid_slot = None
+
+        # سه آگهی اول رایگان هستند
+        if active_count >= settings.FREE_LISTING_LIMIT:
+            paid_slot = db.scalar(
+                select(PaidListingSlot)
+                .where(
+                    PaidListingSlot.user_id == current_user.id,
+                    PaidListingSlot.status == "available",
+                    PaidListingSlot.listing_id.is_(None),
+                )
+                .order_by(PaidListingSlot.id)
+                .with_for_update()
+            )
+
+            if paid_slot is None:
                 raise HTTPException(
-                    status_code=409,
-                    detail="This ISBN is already registered with different book information.",
+                    status_code=402,
+                    detail={
+                        "code": "PAYMENT_REQUIRED",
+                        "message": (
+                            "ظرفیت رایگان شما تمام شده است. "
+                            "برای ثبت آگهی جدید باید ظرفیت خریداری کنید."
+                        ),
+                        "price": settings.FAKE_LISTING_SLOT_PRICE,
+                    },
                 )
 
-        else:
+        # پیدا کردن کتاب با ISBN
+        book = db.scalar(
+            select(Book).where(Book.isbn == payload.isbn)
+        )
+
+        if book is None:
             book = Book(
-                title=data.title.strip(),
-                author=data.author.strip(),
-                isbn=normalized_isbn,
-                publisher=data.publisher.strip(),
-                publication_year=data.publication_year,
-                description=data.description,
+                title=payload.title,
+                author=payload.author,
+                isbn=payload.isbn,
+                publisher=payload.publisher,
+                publication_year=payload.publication_year,
+                description=payload.description,
             )
             db.add(book)
             db.flush()
 
+        # ساخت آگهی
         listing = Listing(
             book_id=book.id,
             owner_id=current_user.id,
-            listing_type=data.listing_type,
-            condition=data.condition,
-            publication_year=data.publication_year,
+            listing_type=payload.listing_type,
+            condition=payload.condition,
+            status="available",
+            publication_year=payload.publication_year,
         )
 
         db.add(listing)
+        db.flush()
+
+        # اتصال ظرفیت خریداری‌شده به آگهی
+        if paid_slot is not None:
+            paid_slot.listing_id = listing.id
+            paid_slot.status = "used"
+
         db.commit()
-        db.refresh(listing)
 
         listing = db.scalar(
             select(Listing)
-            .options(
-                joinedload(Listing.book),
-                joinedload(Listing.owner),
-            )
+            .options(*listing_load_options())
             .where(Listing.id == listing.id)
         )
 
@@ -136,8 +212,13 @@ def create_listing(
         db.rollback()
         raise HTTPException(
             status_code=500,
-            detail="Could not create listing",
+            detail="خطا در ثبت آگهی.",
         )
+
+
+# --------------------------------------------------
+# دریافت همه آگهی‌های عمومی
+# --------------------------------------------------
 
 @router.get("/")
 def get_listings(
@@ -151,10 +232,7 @@ def get_listings(
     query = (
         select(Listing)
         .join(Listing.book)
-        .options(
-            joinedload(Listing.book),
-            joinedload(Listing.owner),
-        )
+        .options(*listing_load_options())
         .where(Listing.status == "available")
     )
 
@@ -175,7 +253,8 @@ def get_listings(
         query = query.where(Listing.condition == condition)
 
     listings = db.scalars(
-        query.order_by(Listing.created_at.desc())
+        query
+        .order_by(Listing.created_at.desc())
         .offset(skip)
         .limit(limit)
     ).all()
@@ -183,7 +262,10 @@ def get_listings(
     return [listing_response(item) for item in listings]
 
 
-# نمایش آگهی‌های کاربر واردشده
+# --------------------------------------------------
+# آگهی‌های کاربر واردشده
+# --------------------------------------------------
+
 @router.get("/my")
 def get_my_listings(
     db: Session = Depends(get_db),
@@ -191,17 +273,48 @@ def get_my_listings(
 ):
     listings = db.scalars(
         select(Listing)
-        .options(
-            joinedload(Listing.book),
-            joinedload(Listing.owner),
-        )
+        .options(*listing_load_options())
         .where(Listing.owner_id == current_user.id)
         .order_by(Listing.created_at.desc())
     ).all()
 
     return [listing_response(item) for item in listings]
 
+
+# --------------------------------------------------
+# آگهی‌هایی که با ظرفیت خریداری‌شده ثبت شده‌اند
+# --------------------------------------------------
+
+@router.get("/my/paid")
+def get_my_paid_listings(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    statement = (
+        select(Listing)
+        .join(
+            PaidListingSlot,
+            PaidListingSlot.listing_id == Listing.id,
+        )
+        .where(
+            PaidListingSlot.user_id == current_user.id,
+            PaidListingSlot.status == "used",
+            PaidListingSlot.listing_id.is_not(None),
+        )
+        .options(*listing_load_options())
+        .distinct()
+        .order_by(Listing.created_at.desc())
+    )
+
+    listings = db.scalars(statement).all()
+
+    return [listing_response(item) for item in listings]
+
+
+# --------------------------------------------------
 # ویرایش آگهی
+# --------------------------------------------------
+
 @router.patch("/{listing_id}")
 def update_listing(
     listing_id: int,
@@ -211,10 +324,7 @@ def update_listing(
 ):
     listing = db.scalar(
         select(Listing)
-        .options(
-            joinedload(Listing.book),
-            joinedload(Listing.owner),
-        )
+        .options(*listing_load_options())
         .where(Listing.id == listing_id)
     )
 
@@ -229,7 +339,6 @@ def update_listing(
     if not updates:
         raise HTTPException(400, "No valid changes provided")
 
-    # فقط توضیحات می‌تواند عمداً خالی شود.
     for field, value in updates.items():
         if field != "description" and value is None:
             raise HTTPException(
@@ -258,12 +367,13 @@ def update_listing(
         if key in {"listing_type", "condition"}
     }
 
-    # بررسی درخواست‌های تأییدشده
     approved_request = db.scalar(
-        select(BookRequest.id).where(
+        select(BookRequest.id)
+        .where(
             BookRequest.listing_id == listing_id,
             BookRequest.status.in_(["approved", "completed"]),
-        ).limit(1)
+        )
+        .limit(1)
     )
 
     if approved_request:
@@ -273,7 +383,6 @@ def update_listing(
             "Editing is not allowed until the agreement is completed.",
         )
 
-    # خواندن درخواست‌های در انتظار
     pending_requests = db.scalars(
         select(BookRequest).where(
             BookRequest.listing_id == listing_id,
@@ -285,18 +394,14 @@ def update_listing(
     new_values = {}
 
     try:
-        # ثبت اطلاعات قبلی کتاب
         for field in book_updates:
             old_values[field] = getattr(listing.book, field)
             new_values[field] = book_updates[field]
 
-        # ثبت اطلاعات قبلی آگهی
         for field in listing_updates:
             old_values[field] = getattr(listing, field)
             new_values[field] = listing_updates[field]
 
-        # اگر درخواست قدیمی Snapshot ندارد،
-        # اطلاعات کتاب قبل از ویرایش را برای آن ذخیره می‌کنیم.
         for request in pending_requests:
             if request.book_snapshot is None:
                 book = listing.book
@@ -310,7 +415,6 @@ def update_listing(
                     "description": book.description,
                 }
 
-        # ویرایش اطلاعات کتاب
         if book_updates:
             shared_count = db.scalar(
                 select(func.count(Listing.id)).where(
@@ -318,8 +422,6 @@ def update_listing(
                 )
             )
 
-            # اگر کتاب بین چند آگهی مشترک باشد،
-            # یک نسخه مستقل برای این آگهی ایجاد می‌کنیم.
             if shared_count > 1:
                 old_book = listing.book
 
@@ -341,17 +443,14 @@ def update_listing(
             for field, value in book_updates.items():
                 setattr(listing.book, field, value)
 
-            # هماهنگ‌سازی سال انتشار تکراری در Listing
             if "publication_year" in book_updates:
                 listing.publication_year = book_updates[
                     "publication_year"
                 ]
 
-        # ویرایش اطلاعات خود آگهی
         for field, value in listing_updates.items():
             setattr(listing, field, value)
 
-        # ثبت تاریخچه تغییرات
         if old_values:
             change = ListingChange(
                 listing_id=listing.id,
@@ -361,7 +460,6 @@ def update_listing(
             )
             db.add(change)
 
-        # اطلاع‌رسانی به درخواست‌دهندگان
         if old_values:
             for request in pending_requests:
                 notification = Notification(
@@ -382,13 +480,9 @@ def update_listing(
 
         db.commit()
 
-        # بارگذاری مجدد اطلاعات برای پاسخ API
         listing = db.scalar(
             select(Listing)
-            .options(
-                joinedload(Listing.book),
-                joinedload(Listing.owner),
-            )
+            .options(*listing_load_options())
             .where(Listing.id == listing_id)
         )
 
@@ -404,7 +498,12 @@ def update_listing(
             500,
             "Could not update listing",
         )
+
+
+# --------------------------------------------------
 # غیرفعال‌کردن آگهی
+# --------------------------------------------------
+
 @router.delete("/{listing_id}")
 def deactivate_listing(
     listing_id: int,
@@ -419,20 +518,44 @@ def deactivate_listing(
     if listing.owner_id != current_user.id:
         raise HTTPException(403, "You do not own this listing")
 
-    listing.status = "inactive"
-
     try:
+        paid_slot = db.scalar(
+            select(PaidListingSlot)
+            .where(
+                PaidListingSlot.listing_id == listing.id,
+                PaidListingSlot.user_id == current_user.id,
+                PaidListingSlot.status == "used",
+            )
+            .with_for_update()
+        )
+
+        # آزادسازی ظرفیت خریداری‌شده برای استفاده مجدد
+        if paid_slot is not None:
+            paid_slot.status = "available"
+            paid_slot.listing_id = None
+
+        listing.status = "inactive"
+
         db.commit()
+
         return {
             "message": "Listing deactivated successfully",
             "listing_id": listing.id,
             "status": listing.status,
+            "paid_slot_released": paid_slot is not None,
         }
 
     except Exception:
         db.rollback()
-        raise HTTPException(500, "Could not deactivate listing")
+        raise HTTPException(
+            500,
+            "Could not deactivate listing",
+        )
 
+
+# --------------------------------------------------
+# دریافت جزئیات یک آگهی
+# --------------------------------------------------
 
 @router.get("/{listing_id}")
 def get_listing(
@@ -441,10 +564,7 @@ def get_listing(
 ):
     listing = db.scalar(
         select(Listing)
-        .options(
-            joinedload(Listing.book),
-            joinedload(Listing.owner),
-        )
+        .options(*listing_load_options())
         .where(Listing.id == listing_id)
     )
 

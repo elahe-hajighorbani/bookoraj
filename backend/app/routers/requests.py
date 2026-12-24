@@ -5,7 +5,8 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.database import get_db
 from app.dependencies import get_current_user
@@ -13,8 +14,8 @@ from app.models.request import BookRequest
 from app.models.request_offer import RequestOffer
 from app.models.listing import Listing
 from app.models.user import User
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app.models.conversation import Conversation
+from app.models.payment import PaidListingSlot
 
 router = APIRouter(prefix="/requests", tags=["Book Requests"])
 
@@ -41,15 +42,42 @@ def request_response(request: BookRequest):
     listing = request.listing
     book = listing.book
 
+    accepted_offer = next(
+        (
+            offer
+            for offer in request.offers
+            if offer.status == "accepted"
+        ),
+        None,
+    )
+
     return {
         "id": request.id,
         "listing_id": request.listing_id,
+        "listing_type": listing.listing_type,
         "requester_id": request.requester_id,
         "requester_name": request.requester.full_name,
         "message": request.message,
         "status": request.status,
+
+        # Exchange and donation completion
         "owner_confirmed_completion": request.owner_confirmed_completion,
         "requester_confirmed_completion": request.requester_confirmed_completion,
+
+        # Loan handover
+        "owner_confirmed_handover": request.owner_confirmed_handover,
+        "requester_confirmed_handover": request.requester_confirmed_handover,
+
+        # Loan return
+        "owner_confirmed_return": request.owner_confirmed_return,
+        "requester_confirmed_return": request.requester_confirmed_return,
+
+        "accepted_offer": (
+            offer_response(accepted_offer)
+            if accepted_offer
+            else None
+        ),
+
         "created_at": request.created_at,
         "book": {
             "title": book.title,
@@ -64,6 +92,7 @@ def request_response(request: BookRequest):
             "full_name": listing.owner.full_name,
         },
     }
+
 
 def offer_response(offer: RequestOffer):
     return {
@@ -81,15 +110,20 @@ def offer_response(offer: RequestOffer):
     }
 
 
+def request_load_options():
+    return (
+        joinedload(BookRequest.listing).joinedload(Listing.book),
+        joinedload(BookRequest.listing).joinedload(Listing.owner),
+        joinedload(BookRequest.requester),
+        selectinload(BookRequest.offers),
+    )
+
+
 def load_request(db: Session, request_id: int):
     return db.scalar(
         select(BookRequest)
         .where(BookRequest.id == request_id)
-        .options(
-            joinedload(BookRequest.listing).joinedload(Listing.book),
-            joinedload(BookRequest.listing).joinedload(Listing.owner),
-            joinedload(BookRequest.requester),
-        )
+        .options(*request_load_options())
     )
 
 
@@ -178,6 +212,13 @@ def approve_request(
         raise HTTPException(
             400,
             "This request has already been processed",
+        )
+
+    # برای امانت، پذیرش باید از مسیر قبول پیشنهاد انجام شود.
+    if listing.listing_type == "loan" and accepted_offer_id is None:
+        raise HTTPException(
+            400,
+            "Loan requests must be approved by accepting an offer",
         )
 
     request.status = "approved"
@@ -322,7 +363,6 @@ def validate_offer(data: OfferCreate, listing_type: str):
             )
 
 
-
 # ثبت درخواست کتاب
 @router.post("/", status_code=201)
 def create_request(
@@ -331,7 +371,6 @@ def create_request(
     current_user: User = Depends(get_current_user),
 ):
     try:
-        # قفل آگهی برای جلوگیری از ثبت درخواست هم‌زمان
         listing = db.scalar(
             select(Listing)
             .where(Listing.id == data.listing_id)
@@ -364,12 +403,10 @@ def create_request(
                 "You already have a pending request",
             )
 
-        # مرتب‌سازی شناسه‌ها برای جلوگیری از گفت‌وگوی تکراری
         participant_1_id, participant_2_id = sorted(
             (listing.owner_id, current_user.id)
         )
 
-        # ایجاد گفت‌وگو؛ اگر قبلاً وجود داشته باشد، رکورد جدید ساخته نمی‌شود
         db.execute(
             pg_insert(Conversation)
             .values(
@@ -416,7 +453,6 @@ def create_request(
 
         db.add(request)
         db.commit()
-        db.refresh(request)
 
         return request_response(load_request(db, request.id))
 
@@ -431,6 +467,7 @@ def create_request(
             "Could not create request",
         )
 
+
 # درخواست‌های ارسال‌شده
 @router.get("/sent")
 def get_sent_requests(
@@ -440,11 +477,7 @@ def get_sent_requests(
     requests = db.scalars(
         select(BookRequest)
         .where(BookRequest.requester_id == current_user.id)
-        .options(
-            joinedload(BookRequest.listing).joinedload(Listing.book),
-            joinedload(BookRequest.listing).joinedload(Listing.owner),
-            joinedload(BookRequest.requester),
-        )
+        .options(*request_load_options())
         .order_by(
             BookRequest.created_at.desc(),
             BookRequest.id.desc(),
@@ -454,7 +487,7 @@ def get_sent_requests(
     return [request_response(r) for r in requests]
 
 
-# درخواست‌های دریافتی؛ قدیمی‌ترین درخواست در ابتدا
+# درخواست‌های دریافتی
 @router.get("/received")
 def get_received_requests(
     db: Session = Depends(get_db),
@@ -464,11 +497,7 @@ def get_received_requests(
         select(BookRequest)
         .join(BookRequest.listing)
         .where(Listing.owner_id == current_user.id)
-        .options(
-            joinedload(BookRequest.listing).joinedload(Listing.book),
-            joinedload(BookRequest.listing).joinedload(Listing.owner),
-            joinedload(BookRequest.requester),
-        )
+        .options(*request_load_options())
         .order_by(
             BookRequest.created_at.asc(),
             BookRequest.id.asc(),
@@ -648,6 +677,19 @@ def accept_offer(
                 "You cannot accept your own offer",
             )
 
+        # اعتبارسنجی مجدد پیشنهاد پیش از پذیرش
+        validate_offer(
+            OfferCreate(
+                duration_days=offer.duration_days,
+                start_date=offer.start_date,
+                return_date=offer.return_date,
+                exchange_deadline=offer.exchange_deadline,
+                handover_at=offer.handover_at,
+                message=offer.message,
+            ),
+            listing.listing_type,
+        )
+
         offer.status = "accepted"
 
         approve_request(
@@ -776,13 +818,18 @@ def update_request_status(
             )
 
         if data.status == "approved":
-            # پذیرش مستقیم؛ بدون نیاز به ثبت پیشنهاد
+            # برای امانت، پذیرش فقط با قبول پیشنهاد ممکن است.
+            if listing.listing_type == "loan":
+                raise HTTPException(
+                    400,
+                    "Loan requests must be approved by accepting an offer",
+                )
+
             approve_request(db, listing, request)
 
         else:
             request.status = "rejected"
 
-            # پیشنهادهای باز همین درخواست نیز بسته می‌شوند
             offers = db.scalars(
                 select(RequestOffer).where(
                     RequestOffer.request_id == request.id,
@@ -872,7 +919,184 @@ def cancel_request(
         )
 
 
-# تأیید تحویل کتاب توسط مالک یا درخواست‌دهنده
+def validate_request_participant(
+    request: BookRequest,
+    listing: Listing,
+    current_user: User,
+):
+    if current_user.id not in (
+        listing.owner_id,
+        request.requester_id,
+    ):
+        raise HTTPException(
+            403,
+            "You are not part of this request",
+        )
+
+
+# تأیید تحویل کتاب امانتی توسط مالک یا درخواست‌دهنده
+@router.patch("/{request_id}/confirm-handover")
+def confirm_loan_handover(
+    request_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        listing, request = lock_request_context(db, request_id)
+
+        validate_request_participant(
+            request,
+            listing,
+            current_user,
+        )
+
+        if listing.listing_type != "loan":
+            raise HTTPException(
+                400,
+                "Handover confirmation is only available for loan requests",
+            )
+
+        if request.status != "approved":
+            raise HTTPException(
+                400,
+                "Only approved loan requests can confirm handover",
+            )
+
+        if listing.status != "reserved":
+            raise HTTPException(
+                400,
+                "Listing is not reserved",
+            )
+
+        if (
+            request.owner_confirmed_return
+            or request.requester_confirmed_return
+        ):
+            raise HTTPException(
+                400,
+                "Return confirmation has already started",
+            )
+
+        if current_user.id == listing.owner_id:
+            request.owner_confirmed_handover = True
+        else:
+            request.requester_confirmed_handover = True
+
+        db.commit()
+        db.refresh(request)
+
+        return {
+            "message": "Loan handover confirmation registered successfully",
+            "request_id": request.id,
+            "status": request.status,
+            "owner_confirmed_handover": request.owner_confirmed_handover,
+            "requester_confirmed_handover": request.requester_confirmed_handover,
+            "handover_completed": (
+                request.owner_confirmed_handover
+                and request.requester_confirmed_handover
+            ),
+            "listing_status": listing.status,
+        }
+
+    except HTTPException:
+        db.rollback()
+        raise
+
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            500,
+            "Could not confirm loan handover",
+        )
+
+
+# تأیید بازگشت کتاب امانتی توسط مالک یا درخواست‌دهنده
+@router.patch("/{request_id}/confirm-return")
+def confirm_loan_return(
+    request_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        listing, request = lock_request_context(db, request_id)
+
+        validate_request_participant(
+            request,
+            listing,
+            current_user,
+        )
+
+        if listing.listing_type != "loan":
+            raise HTTPException(
+                400,
+                "Return confirmation is only available for loan requests",
+            )
+
+        if request.status != "approved":
+            raise HTTPException(
+                400,
+                "Only approved loan requests can confirm return",
+            )
+
+        if listing.status != "reserved":
+            raise HTTPException(
+                400,
+                "Listing is not reserved",
+            )
+
+        if not (
+            request.owner_confirmed_handover
+            and request.requester_confirmed_handover
+        ):
+            raise HTTPException(
+                400,
+                "Both participants must confirm handover before return",
+            )
+
+        if current_user.id == listing.owner_id:
+            request.owner_confirmed_return = True
+        else:
+            request.requester_confirmed_return = True
+
+        return_completed = (
+            request.owner_confirmed_return
+            and request.requester_confirmed_return
+        )
+
+        if return_completed:
+            request.status = "completed"
+            listing.status = "available"
+
+        db.commit()
+        db.refresh(request)
+
+        return {
+            "message": (
+                "Loan return completed successfully"
+                if return_completed
+                else "Loan return confirmation registered successfully"
+            ),
+            "request_id": request.id,
+            "status": request.status,
+            "owner_confirmed_return": request.owner_confirmed_return,
+            "requester_confirmed_return": request.requester_confirmed_return,
+            "return_completed": return_completed,
+            "listing_status": listing.status,
+        }
+
+    except HTTPException:
+        db.rollback()
+        raise
+
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            500,
+            "Could not confirm loan return",
+        )
+
+
+# تأیید تکمیل تبادل یا اهدا توسط مالک یا درخواست‌دهنده
 @router.patch("/{request_id}/confirm-completion")
 def confirm_completion(
     request_id: int,
@@ -882,16 +1106,23 @@ def confirm_completion(
     try:
         listing, request = lock_request_context(db, request_id)
 
+        # Loan requests use separate handover/return confirmations.
+        if listing.listing_type == "loan":
+            raise HTTPException(
+                status_code=400,
+                detail="Loan requests must use handover and return confirmations",
+            )
+
         if request.status != "approved":
             raise HTTPException(
-                400,
-                "Only approved requests can be completed",
+                status_code=400,
+                detail="Only approved requests can be completed",
             )
 
         if listing.status != "reserved":
             raise HTTPException(
-                400,
-                "Listing is not reserved",
+                status_code=400,
+                detail="Listing is not reserved",
             )
 
         if current_user.id == listing.owner_id:
@@ -902,16 +1133,32 @@ def confirm_completion(
 
         else:
             raise HTTPException(
-                403,
-                "You are not part of this request",
+                status_code=403,
+                detail="You are not part of this request",
             )
 
+        # Complete donation/exchange after both parties confirm.
         if (
             request.owner_confirmed_completion
             and request.requester_confirmed_completion
         ):
             request.status = "completed"
             listing.status = "completed"
+
+    # آزادسازی ظرفیت خریداری‌شده پس از تکمیل معامله
+            paid_slot = db.scalar(
+                select(PaidListingSlot)
+                .where(
+                    PaidListingSlot.listing_id == listing.id,
+                    PaidListingSlot.user_id == listing.owner_id,
+                    PaidListingSlot.status == "used",
+                )
+                .with_for_update()
+            )
+
+            if paid_slot:
+                paid_slot.status = "available"
+                paid_slot.listing_id = None
 
         db.commit()
         db.refresh(request)
@@ -932,6 +1179,6 @@ def confirm_completion(
     except Exception:
         db.rollback()
         raise HTTPException(
-            500,
-            "Could not confirm completion",
+            status_code=500,
+            detail="Could not confirm completion",
         )

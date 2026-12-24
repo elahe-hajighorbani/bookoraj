@@ -1,6 +1,13 @@
 
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8100";
 const TOKEN_KEY = "bookoraj_token";
+
+export function getAssetUrl(path: string) {
+  if (/^https?:\/\//i.test(path)) return path;
+
+  return `${API_URL}${path.startsWith("/") ? path : `/${path}`}`;
+}
 
 export type User = {
   id: number;

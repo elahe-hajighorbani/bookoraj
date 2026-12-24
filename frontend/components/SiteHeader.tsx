@@ -62,6 +62,19 @@ export default function SiteHeader({
 
           {user && <Link href="/books/new">ثبت آگهی</Link>}
           {user && <Link href="/my-listings">آگهی‌های من</Link>}
+
+          {user && (
+            <Link href="/my-listings/paid">
+              آگهی‌های پرداخت‌شده
+            </Link>
+          )}
+
+          {user && (
+            <Link href="/payments/listing-slot">
+              افزایش ظرفیت آگهی
+            </Link>
+          )}
+
           {user && <Link href="/requests">درخواست‌های من</Link>}
           {user && <Link href="/chat">گفت‌وگوها</Link>}
 
@@ -112,7 +125,7 @@ export default function SiteHeader({
             >
               <span>اعلان‌ها</span>
 
-              {unreadCount > 0 && (
+              {userId && unreadCount > 0 && (
                 <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-xs text-white">
                   {unreadCount > 99 ? "99+" : unreadCount}
                 </span>

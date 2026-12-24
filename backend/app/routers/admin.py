@@ -1,411 +1,147 @@
 
-from pathlib import Path
+from datetime import date, datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse
-from pydantic import BaseModel
-from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm import Session, aliased, joinedload
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.database import get_db
-from app.dependencies import get_admin_user
-from app.models.user import User
-from app.models.book import Book
-from app.models.listing import Listing
-from app.models.listing_change import ListingChange
-from app.models.chat_message import ChatMessage
-from app.models.chat_message_report import ChatMessageReport
-from app.models.chat_attachment import ChatAttachment
+from app.dependencies import get_current_user
 from app.models.request import BookRequest
+from app.models.request_offer import RequestOffer
+from app.models.listing import Listing
+from app.models.user import User
+from app.models.conversation import Conversation
 
 
-router = APIRouter(prefix="/admin", tags=["Admin"])
-
-UPLOAD_DIR = Path(__file__).resolve().parents[2] / "uploads" / "chat"
+router = APIRouter(prefix="/requests", tags=["Book Requests"])
 
 
-# --------------------------------------------------
-# Schemas
-# --------------------------------------------------
-
-class UserStatusUpdate(BaseModel):
-    is_active: bool
+class RequestCreate(BaseModel):
+    listing_id: int
+    message: str | None = Field(default=None, max_length=1000)
 
 
-class ListingStatusUpdate(BaseModel):
-    status: Literal["available", "inactive"]
+class RequestStatusUpdate(BaseModel):
+    status: Literal["approved", "rejected"]
 
 
-class AdminReportStatusUpdate(BaseModel):
-    status: Literal["pending", "reviewed", "dismissed"]
+class OfferCreate(BaseModel):
+    duration_days: int | None = Field(default=None, gt=0, le=3650)
+    start_date: date | None = None
+    return_date: date | None = None
+    exchange_deadline: datetime | None = None
+    handover_at: datetime | None = None
+    message: str | None = Field(default=None, max_length=1000)
 
 
-class AdminRequestCancellation(BaseModel):
-    reason: str
-
-
-# --------------------------------------------------
-# Serializers
-# --------------------------------------------------
-
-def user_to_dict(user: User) -> dict:
-    return {
-        "id": user.id,
-        "full_name": user.full_name,
-        "phone_number": user.phone_number,
-        "student_number": user.student_number,
-        "is_active": user.is_active,
-        "is_admin": user.is_admin,
-        "created_at": user.created_at,
-        "last_seen_at": user.last_seen_at,
-    }
-
-
-def admin_request_to_dict(request: BookRequest) -> dict:
+def request_response(request: BookRequest):
     listing = request.listing
+    book = listing.book
+
+    accepted_offer = next(
+        (
+            offer
+            for offer in request.offers
+            if offer.status == "accepted"
+        ),
+        None,
+    )
 
     return {
         "id": request.id,
         "listing_id": request.listing_id,
-        "conversation_id": request.conversation_id,
-        "status": request.status,
-        "message": request.message,
-        "created_at": request.created_at,
         "listing_type": listing.listing_type,
-        "listing_status": listing.status,
-        "owner_confirmed_completion": (
-            request.owner_confirmed_completion
-        ),
-        "requester_confirmed_completion": (
-            request.requester_confirmed_completion
-        ),
-        "admin_cancelled_by_id": request.admin_cancelled_by_id,
-        "admin_cancellation_reason": (
-            request.admin_cancellation_reason
-        ),
-        "admin_cancelled_at": request.admin_cancelled_at,
-        "book": {
-            "title": listing.book.title,
-            "author": listing.book.author,
-        },
-        "requester": {
-            "id": request.requester.id,
-            "full_name": request.requester.full_name,
-        },
-        "owner": {
-            "id": listing.owner.id,
-            "full_name": listing.owner.full_name,
-        },
-        "admin_cancelled_by": (
-            {
-                "id": request.admin_cancelled_by.id,
-                "full_name": request.admin_cancelled_by.full_name,
-            }
-            if request.admin_cancelled_by
+        "requester_id": request.requester_id,
+        "requester_name": request.requester.full_name,
+        "message": request.message,
+        "status": request.status,
+
+        # Exchange and donation completion
+        "owner_confirmed_completion": request.owner_confirmed_completion,
+        "requester_confirmed_completion": request.requester_confirmed_completion,
+
+        # Loan handover
+        "owner_confirmed_handover": request.owner_confirmed_handover,
+        "requester_confirmed_handover": request.requester_confirmed_handover,
+
+        # Loan return
+        "owner_confirmed_return": request.owner_confirmed_return,
+        "requester_confirmed_return": request.requester_confirmed_return,
+
+        "accepted_offer": (
+            offer_response(accepted_offer)
+            if accepted_offer
             else None
         ),
-    }
 
-
-# --------------------------------------------------
-# Users
-# --------------------------------------------------
-
-@router.get("/users")
-def get_users(
-    q: str | None = Query(default=None, max_length=100),
-    is_active: bool | None = None,
-    limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    db: Session = Depends(get_db),
-    current_admin: User = Depends(get_admin_user),
-):
-    conditions = []
-
-    if q and q.strip():
-        search = f"%{q.strip()}%"
-        conditions.append(
-            or_(
-                User.full_name.ilike(search),
-                User.phone_number.ilike(search),
-                User.student_number.ilike(search),
-            )
-        )
-
-    if is_active is not None:
-        conditions.append(User.is_active == is_active)
-
-    total = db.scalar(
-        select(func.count(User.id)).where(*conditions)
-    ) or 0
-
-    users = db.scalars(
-        select(User)
-        .where(*conditions)
-        .order_by(User.created_at.desc(), User.id.desc())
-        .offset(offset)
-        .limit(limit)
-    ).all()
-
-    return {
-        "items": [user_to_dict(user) for user in users],
-        "total": total,
-        "limit": limit,
-        "offset": offset,
-    }
-
-
-@router.get("/users/{user_id}")
-def get_user_details(
-    user_id: int,
-    db: Session = Depends(get_db),
-    current_admin: User = Depends(get_admin_user),
-):
-    user = db.get(User, user_id)
-
-    if user is None:
-        raise HTTPException(
-            status_code=404,
-            detail="User not found",
-        )
-
-    listings = sorted(
-        user.listings,
-        key=lambda item: item.created_at,
-        reverse=True,
-    )
-
-    requests = sorted(
-        user.book_requests,
-        key=lambda item: item.created_at,
-        reverse=True,
-    )
-
-    result = user_to_dict(user)
-
-    result["listings_count"] = len(listings)
-    result["requests_count"] = len(requests)
-
-    result["listings"] = [
-        {
-            "id": listing.id,
-            "listing_type": listing.listing_type,
-            "condition": listing.condition,
-            "status": listing.status,
-            "publication_year": listing.publication_year,
-            "created_at": listing.created_at,
-            "title": listing.book.title,
-            "author": listing.book.author,
-        }
-        for listing in listings
-    ]
-
-    result["requests"] = [
-        {
-            "id": request.id,
-            "listing_id": request.listing_id,
-            "status": request.status,
-            "message": request.message,
-            "created_at": request.created_at,
-        }
-        for request in requests
-    ]
-
-    return result
-
-
-@router.patch("/users/{user_id}/status")
-def update_user_status(
-    user_id: int,
-    payload: UserStatusUpdate,
-    db: Session = Depends(get_db),
-    current_admin: User = Depends(get_admin_user),
-):
-    user = db.get(User, user_id)
-
-    if user is None:
-        raise HTTPException(
-            status_code=404,
-            detail="User not found",
-        )
-
-    if user.id == current_admin.id and not payload.is_active:
-        raise HTTPException(
-            status_code=400,
-            detail="You cannot deactivate your own account",
-        )
-
-    if user.is_admin and user.is_active and not payload.is_active:
-        active_admins = db.scalar(
-            select(func.count(User.id)).where(
-                User.is_admin.is_(True),
-                User.is_active.is_(True),
-            )
-        ) or 0
-
-        if active_admins <= 1:
-            raise HTTPException(
-                status_code=400,
-                detail="Cannot deactivate the last active admin",
-            )
-
-    user.is_active = payload.is_active
-
-    db.commit()
-    db.refresh(user)
-
-    return {
-        "message": (
-            "User activated successfully"
-            if user.is_active
-            else "User deactivated successfully"
-        ),
-        "user": user_to_dict(user),
-    }
-
-
-# --------------------------------------------------
-# Listings
-# --------------------------------------------------
-
-@router.get("/listings")
-def get_admin_listings(
-    q: str | None = Query(default=None, max_length=100),
-    status: Literal[
-        "available",
-        "reserved",
-        "completed",
-        "inactive",
-    ] | None = None,
-    limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    db: Session = Depends(get_db),
-    current_admin: User = Depends(get_admin_user),
-):
-    conditions = []
-
-    if q and q.strip():
-        search = f"%{q.strip()}%"
-        conditions.append(
-            or_(
-                Book.title.ilike(search),
-                Book.author.ilike(search),
-                User.full_name.ilike(search),
-                User.phone_number.ilike(search),
-            )
-        )
-
-    if status is not None:
-        conditions.append(Listing.status == status)
-
-    total = db.scalar(
-        select(func.count(Listing.id))
-        .join(Listing.book)
-        .join(Listing.owner)
-        .where(*conditions)
-    ) or 0
-
-    listings = db.scalars(
-        select(Listing)
-        .join(Listing.book)
-        .join(Listing.owner)
-        .options(
-            joinedload(Listing.book),
-            joinedload(Listing.owner),
-        )
-        .where(*conditions)
-        .order_by(Listing.created_at.desc(), Listing.id.desc())
-        .offset(offset)
-        .limit(limit)
-    ).unique().all()
-
-    return {
-        "items": [
-            {
-                "id": listing.id,
-                "title": listing.book.title,
-                "author": listing.book.author,
-                "owner_id": listing.owner.id,
-                "owner_name": listing.owner.full_name,
-                "listing_type": listing.listing_type,
-                "condition": listing.condition,
-                "status": listing.status,
-                "created_at": listing.created_at,
-            }
-            for listing in listings
-        ],
-        "total": total,
-        "limit": limit,
-        "offset": offset,
-    }
-
-
-@router.get("/listings/{listing_id}")
-def get_admin_listing_details(
-    listing_id: int,
-    db: Session = Depends(get_db),
-    current_admin: User = Depends(get_admin_user),
-):
-    listing = db.execute(
-        select(Listing)
-        .options(
-            joinedload(Listing.book),
-            joinedload(Listing.owner),
-            joinedload(Listing.images),
-        )
-        .where(Listing.id == listing_id)
-    ).unique().scalar_one_or_none()
-
-    if listing is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Listing not found",
-        )
-
-    return {
-        "id": listing.id,
-        "listing_type": listing.listing_type,
-        "condition": listing.condition,
-        "status": listing.status,
-        "publication_year": listing.publication_year,
-        "created_at": listing.created_at,
+        "created_at": request.created_at,
         "book": {
-            "id": listing.book.id,
-            "title": listing.book.title,
-            "author": listing.book.author,
-            "isbn": listing.book.isbn,
-            "publisher": listing.book.publisher,
-            "publication_year": listing.book.publication_year,
-            "description": listing.book.description,
+            "title": book.title,
+            "author": book.author,
+            "isbn": book.isbn,
+            "publisher": book.publisher,
+            "publication_year": listing.publication_year,
+            "description": book.description,
         },
         "owner": {
             "id": listing.owner.id,
             "full_name": listing.owner.full_name,
-            "phone_number": listing.owner.phone_number,
         },
-        "images": [
-            {
-                "id": image.id,
-                "image_url": image.image_url,
-                "image_type": image.image_type,
-                "sort_order": image.sort_order,
-            }
-            for image in sorted(
-                listing.images,
-                key=lambda item: (item.sort_order, item.id),
-            )
-        ],
     }
 
 
-@router.patch("/listings/{listing_id}/status")
-def update_admin_listing_status(
-    listing_id: int,
-    payload: ListingStatusUpdate,
-    db: Session = Depends(get_db),
-    current_admin: User = Depends(get_admin_user),
-):
+def offer_response(offer: RequestOffer):
+    return {
+        "id": offer.id,
+        "request_id": offer.request_id,
+        "proposer_id": offer.proposer_id,
+        "duration_days": offer.duration_days,
+        "start_date": offer.start_date,
+        "return_date": offer.return_date,
+        "exchange_deadline": offer.exchange_deadline,
+        "handover_at": offer.handover_at,
+        "message": offer.message,
+        "status": offer.status,
+        "created_at": offer.created_at,
+    }
+
+
+def request_load_options():
+    return (
+        joinedload(BookRequest.listing).joinedload(Listing.book),
+        joinedload(BookRequest.listing).joinedload(Listing.owner),
+        joinedload(BookRequest.requester),
+        selectinload(BookRequest.offers),
+    )
+
+
+def load_request(db: Session, request_id: int):
+    return db.scalar(
+        select(BookRequest)
+        .where(BookRequest.id == request_id)
+        .options(*request_load_options())
+    )
+
+
+def lock_request_context(db: Session, request_id: int):
+    """
+    ابتدا آگهی و سپس درخواست را قفل می‌کند.
+    تمام عملیات حساس روی یک آگهی باید همین ترتیب قفل را رعایت کنند.
+    """
+
+    listing_id = db.scalar(
+        select(BookRequest.listing_id).where(
+            BookRequest.id == request_id
+        )
+    )
+
+    if listing_id is None:
+        raise HTTPException(404, "Request not found")
+
     listing = db.scalar(
         select(Listing)
         .where(Listing.id == listing_id)
@@ -413,346 +149,312 @@ def update_admin_listing_status(
     )
 
     if listing is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Listing not found",
-        )
+        raise HTTPException(404, "Listing not found")
 
-    if listing.status not in ("available", "inactive"):
-        raise HTTPException(
-            status_code=409,
-            detail="Only available or inactive listings can be changed",
-        )
-
-    if listing.status == payload.status:
-        return {
-            "message": "Listing status is already set",
-            "listing_id": listing.id,
-            "status": listing.status,
-        }
-
-    old_status = listing.status
-    new_status = payload.status
-
-    try:
-        listing.status = new_status
-
-        db.add(
-            ListingChange(
-                listing_id=listing.id,
-                actor_id=current_admin.id,
-                old_values={"status": old_status},
-                new_values={"status": new_status},
-                change_reason="تغییر وضعیت توسط مدیر",
-            )
-        )
-
-        db.commit()
-        db.refresh(listing)
-
-    except Exception:
-        db.rollback()
-        raise
-
-    return {
-        "message": "Listing status updated successfully",
-        "listing_id": listing.id,
-        "status": listing.status,
-    }
-
-
-# --------------------------------------------------
-# Requests - Admin management
-# --------------------------------------------------
-
-@router.get("/requests")
-def get_admin_requests(
-    q: str | None = Query(default=None, max_length=100),
-    status: Literal[
-        "pending",
-        "approved",
-        "rejected",
-        "cancelled",
-        "completed",
-    ] | None = None,
-    listing_type: Literal[
-        "exchange",
-        "donation",
-        "loan",
-    ] | None = None,
-    limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    db: Session = Depends(get_db),
-    current_admin: User = Depends(get_admin_user),
-):
-    Requester = aliased(User)
-    Owner = aliased(User)
-
-    base_query = (
-        select(BookRequest)
-        .join(Listing, BookRequest.listing_id == Listing.id)
-        .join(Book, Listing.book_id == Book.id)
-        .join(Requester, BookRequest.requester_id == Requester.id)
-        .join(Owner, Listing.owner_id == Owner.id)
-    )
-
-    conditions = []
-
-    if q and q.strip():
-        search = f"%{q.strip()}%"
-
-        conditions.append(
-            or_(
-                Book.title.ilike(search),
-                Requester.full_name.ilike(search),
-                Requester.phone_number.ilike(search),
-                Owner.full_name.ilike(search),
-                Owner.phone_number.ilike(search),
-            )
-        )
-
-    if status is not None:
-        conditions.append(BookRequest.status == status)
-
-    if listing_type is not None:
-        conditions.append(Listing.listing_type == listing_type)
-
-    total = db.scalar(
-        select(func.count(BookRequest.id))
-        .join(Listing, BookRequest.listing_id == Listing.id)
-        .join(Book, Listing.book_id == Book.id)
-        .join(Requester, BookRequest.requester_id == Requester.id)
-        .join(Owner, Listing.owner_id == Owner.id)
-        .where(*conditions)
-    ) or 0
-
-    requests = db.scalars(
-        base_query
-        .options(
-            joinedload(BookRequest.listing).joinedload(Listing.book),
-            joinedload(BookRequest.listing).joinedload(Listing.owner),
-            joinedload(BookRequest.requester),
-            joinedload(BookRequest.admin_cancelled_by),
-        )
-        .where(*conditions)
-        .order_by(
-            BookRequest.created_at.desc(),
-            BookRequest.id.desc(),
-        )
-        .offset(offset)
-        .limit(limit)
-    ).unique().all()
-
-    return {
-        "items": [
-            admin_request_to_dict(request)
-            for request in requests
-        ],
-        "total": total,
-        "limit": limit,
-        "offset": offset,
-    }
-
-
-@router.get("/requests/{request_id}")
-def get_admin_request_details(
-    request_id: int,
-    db: Session = Depends(get_db),
-    current_admin: User = Depends(get_admin_user),
-):
     request = db.scalar(
         select(BookRequest)
-        .options(
-            joinedload(BookRequest.listing).joinedload(Listing.book),
-            joinedload(BookRequest.listing).joinedload(Listing.owner),
-            joinedload(BookRequest.requester),
-            joinedload(BookRequest.admin_cancelled_by),
-            joinedload(BookRequest.conversation),
-        )
         .where(BookRequest.id == request_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
 
     if request is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Request not found",
-        )
+        raise HTTPException(404, "Request not found")
 
-    listing = request.listing
-    book = listing.book
-
-    result = admin_request_to_dict(request)
-
-    result.update({
-        "condition": listing.condition,
-        "book": {
-            "id": book.id,
-            "title": book.title,
-            "author": book.author,
-            "isbn": book.isbn,
-            "publisher": book.publisher,
-        },
-        "requester": {
-            "id": request.requester.id,
-            "full_name": request.requester.full_name,
-            "phone_number": request.requester.phone_number,
-        },
-        "owner": {
-            "id": listing.owner.id,
-            "full_name": listing.owner.full_name,
-            "phone_number": listing.owner.phone_number,
-        },
-    })
-
-    return result
+    return listing, request
 
 
-# --------------------------------------------------
-# Requests - Admin cancellation
-# --------------------------------------------------
-
-@router.patch("/requests/{request_id}/cancel")
-def cancel_admin_request(
-    request_id: int,
-    payload: AdminRequestCancellation,
-    db: Session = Depends(get_db),
-    current_admin: User = Depends(get_admin_user),
+def supersede_pending_offers(
+    db: Session,
+    listing_id: int,
+    accepted_offer_id: int | None = None,
 ):
-    reason = payload.reason.strip()
+    """
+    پیشنهادهای در انتظار تمام درخواست‌های یک آگهی را می‌بندد.
+    پیشنهاد پذیرفته‌شده، در صورت وجود، دست‌نخورده باقی می‌ماند.
+    """
 
-    if not reason:
+    query = (
+        select(RequestOffer)
+        .join(BookRequest, RequestOffer.request_id == BookRequest.id)
+        .where(
+            BookRequest.listing_id == listing_id,
+            RequestOffer.status == "pending",
+        )
+    )
+
+    if accepted_offer_id is not None:
+        query = query.where(RequestOffer.id != accepted_offer_id)
+
+    offers = db.scalars(query).all()
+
+    for offer in offers:
+        offer.status = "superseded"
+
+
+def approve_request(
+    db: Session,
+    listing: Listing,
+    request: BookRequest,
+    accepted_offer_id: int | None = None,
+):
+    """
+    درخواست انتخاب‌شده را می‌پذیرد و سایر درخواست‌های باز را می‌بندد.
+    """
+
+    if listing.status != "available":
         raise HTTPException(
-            status_code=422,
-            detail="Cancellation reason is required",
+            400,
+            "This listing is no longer available",
         )
 
-    if len(reason) > 250:
+    if request.status != "pending":
         raise HTTPException(
-            status_code=422,
-            detail="Cancellation reason cannot exceed 250 characters",
+            400,
+            "This request has already been processed",
         )
 
-    try:
-        request = db.scalar(
-            select(BookRequest)
-            .where(BookRequest.id == request_id)
-            .with_for_update()
+    # برای امانت، پذیرش باید از مسیر قبول پیشنهاد انجام شود.
+    if listing.listing_type == "loan" and accepted_offer_id is None:
+        raise HTTPException(
+            400,
+            "Loan requests must be approved by accepting an offer",
         )
 
-        if request is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Request not found",
-            )
+    request.status = "approved"
+    listing.status = "reserved"
 
-        # فقط درخواست‌های pending و approved قابل لغو هستند.
-        original_status = request.status
+    other_requests = db.scalars(
+        select(BookRequest).where(
+            BookRequest.listing_id == listing.id,
+            BookRequest.id != request.id,
+            BookRequest.status == "pending",
+        )
+    ).all()
 
-        if original_status not in ("pending", "approved"):
-            raise HTTPException(
-                status_code=409,
-                detail="Only pending or approved requests can be cancelled",
-            )
+    for other_request in other_requests:
+        other_request.status = "rejected"
 
-        # اگر یکی از طرفین تکمیل را تأیید کرده باشد،
-        # مدیر اجازه لغو درخواست را ندارد.
+    supersede_pending_offers(
+        db,
+        listing.id,
+        accepted_offer_id=accepted_offer_id,
+    )
+
+
+def validate_offer(data: OfferCreate, listing_type: str):
+    now = datetime.now(timezone.utc)
+
+    if listing_type == "loan":
         if (
-            request.owner_confirmed_completion
-            or request.requester_confirmed_completion
+            data.duration_days is None
+            or data.start_date is None
+            or data.return_date is None
         ):
             raise HTTPException(
-                status_code=409,
-                detail=(
-                    "Request cannot be cancelled after "
-                    "completion confirmation"
-                ),
+                422,
+                "Loan offers require duration, start date and return date",
             )
 
+        if data.start_date < date.today():
+            raise HTTPException(
+                422,
+                "Loan start date cannot be in the past",
+            )
+
+        if data.return_date <= data.start_date:
+            raise HTTPException(
+                422,
+                "Return date must be after start date",
+            )
+
+        actual_duration = (data.return_date - data.start_date).days
+
+        if actual_duration != data.duration_days:
+            raise HTTPException(
+                422,
+                "Duration must match the difference between start and return dates",
+            )
+
+        if (
+            data.exchange_deadline is not None
+            or data.handover_at is not None
+        ):
+            raise HTTPException(
+                422,
+                "Exchange deadline is not valid for loan offers",
+            )
+
+    elif listing_type == "exchange":
+        if (
+            data.exchange_deadline is None
+            or data.handover_at is None
+        ):
+            raise HTTPException(
+                422,
+                "Exchange offers require deadline and handover time",
+            )
+
+        if (
+            data.duration_days is not None
+            or data.start_date is not None
+            or data.return_date is not None
+        ):
+            raise HTTPException(
+                422,
+                "Loan dates are not valid for exchange offers",
+            )
+
+        if (
+            data.exchange_deadline.tzinfo is None
+            or data.handover_at.tzinfo is None
+        ):
+            raise HTTPException(
+                422,
+                "Exchange dates must include a timezone",
+            )
+
+        if data.exchange_deadline <= now:
+            raise HTTPException(
+                422,
+                "Exchange deadline must be in the future",
+            )
+
+        if data.handover_at <= now:
+            raise HTTPException(
+                422,
+                "Handover time must be in the future",
+            )
+
+        if data.handover_at > data.exchange_deadline:
+            raise HTTPException(
+                422,
+                "Handover time cannot be after exchange deadline",
+            )
+
+    elif listing_type == "donation":
+        if data.handover_at is None:
+            raise HTTPException(
+                422,
+                "Donation offers require a handover time",
+            )
+
+        if (
+            data.duration_days is not None
+            or data.start_date is not None
+            or data.return_date is not None
+            or data.exchange_deadline is not None
+        ):
+            raise HTTPException(
+                422,
+                "Loan and exchange dates are not valid for donation offers",
+            )
+
+        if data.handover_at.tzinfo is None:
+            raise HTTPException(
+                422,
+                "Handover time must include a timezone",
+            )
+
+        if data.handover_at <= now:
+            raise HTTPException(
+                422,
+                "Handover time must be in the future",
+            )
+
+
+# ثبت درخواست کتاب
+@router.post("/", status_code=201)
+def create_request(
+    data: RequestCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
         listing = db.scalar(
             select(Listing)
-            .where(Listing.id == request.listing_id)
+            .where(Listing.id == data.listing_id)
             .with_for_update()
         )
 
-        if listing is None:
+        if not listing or listing.status != "available":
             raise HTTPException(
-                status_code=404,
-                detail="Listing not found",
+                404,
+                "Listing not found or unavailable",
             )
 
-        old_listing_status = listing.status
-
-        # بررسی‌های مربوط به درخواست تأییدشده
-        if original_status == "approved":
-
-            # آگهی تکمیل‌شده نباید آزاد شود.
-            if listing.status == "completed":
-                raise HTTPException(
-                    status_code=409,
-                    detail=(
-                        "A completed listing cannot be released "
-                        "by cancelling this request"
-                    ),
-                )
-
-            # بررسی وجود درخواست تأییدشده دیگر
-            another_approved_request = db.scalar(
-                select(BookRequest.id)
-                .where(
-                    BookRequest.listing_id == listing.id,
-                    BookRequest.status == "approved",
-                    BookRequest.id != request.id,
-                )
-                .limit(1)
+        if listing.owner_id == current_user.id:
+            raise HTTPException(
+                400,
+                "You cannot request your own listing",
             )
 
-            if another_approved_request is not None:
-                raise HTTPException(
-                    status_code=409,
-                    detail=(
-                        "Another approved request exists "
-                        "for this listing"
-                    ),
-                )
+        existing = db.scalar(
+            select(BookRequest).where(
+                BookRequest.listing_id == data.listing_id,
+                BookRequest.requester_id == current_user.id,
+                BookRequest.status == "pending",
+            )
+        )
 
-        # ثبت اطلاعات لغو درخواست
-        request.status = "cancelled"
-        request.admin_cancelled_by_id = current_admin.id
-        request.admin_cancellation_reason = reason
-        request.admin_cancelled_at = func.now()
-
-        # فقط اگر درخواست از ابتدا approved بوده،
-        # آگهی reserved بوده و درخواست تأییدشده دیگری وجود نداشته،
-        # آگهی دوباره available می‌شود.
-        #
-        # لغو pending هرگز وضعیت آگهی را تغییر نمی‌دهد.
-        if (
-            original_status == "approved"
-            and old_listing_status == "reserved"
-        ):
-            listing.status = "available"
-
-            db.add(
-                ListingChange(
-                    listing_id=listing.id,
-                    actor_id=current_admin.id,
-                    old_values={
-                        "status": old_listing_status,
-                    },
-                    new_values={
-                        "status": "available",
-                    },
-                    change_reason=(
-                        f"لغو درخواست شماره {request.id} "
-                        f"توسط مدیر: {reason}"
-                    )[:250],
-                )
+        if existing:
+            raise HTTPException(
+                400,
+                "You already have a pending request",
             )
 
+        participant_1_id, participant_2_id = sorted(
+            (listing.owner_id, current_user.id)
+        )
+
+        db.execute(
+            pg_insert(Conversation)
+            .values(
+                participant_1_id=participant_1_id,
+                participant_2_id=participant_2_id,
+            )
+            .on_conflict_do_nothing(
+                constraint="uq_conversations_participants"
+            )
+        )
+
+        conversation = db.scalar(
+            select(Conversation)
+            .where(
+                Conversation.participant_1_id == participant_1_id,
+                Conversation.participant_2_id == participant_2_id,
+            )
+            .with_for_update()
+        )
+
+        if conversation is None:
+            raise HTTPException(
+                500,
+                "Could not create conversation",
+            )
+
+        book = listing.book
+
+        request = BookRequest(
+            listing_id=data.listing_id,
+            requester_id=current_user.id,
+            conversation_id=conversation.id,
+            message=data.message,
+            status="pending",
+            book_snapshot={
+                "title": book.title,
+                "author": book.author,
+                "isbn": book.isbn,
+                "publisher": book.publisher,
+                "publication_year": book.publication_year,
+                "description": book.description,
+            },
+        )
+
+        db.add(request)
         db.commit()
 
-        db.refresh(request)
-        db.refresh(listing)
+        return request_response(load_request(db, request.id))
 
     except HTTPException:
         db.rollback()
@@ -760,355 +462,708 @@ def cancel_admin_request(
 
     except Exception:
         db.rollback()
-        raise
-
-    return {
-        "message": "Request cancelled successfully",
-        "request_id": request.id,
-        "status": request.status,
-        "admin_cancelled_by_id": request.admin_cancelled_by_id,
-        "admin_cancellation_reason": (
-            request.admin_cancellation_reason
-        ),
-        "admin_cancelled_at": request.admin_cancelled_at,
-        "listing_status": listing.status,
-    }
+        raise HTTPException(
+            500,
+            "Could not create request",
+        )
 
 
-# --------------------------------------------------
-# Reports
-# --------------------------------------------------
-
-@router.get("/reports")
-def get_admin_reports(
-    status: Literal[
-        "pending",
-        "reviewed",
-        "dismissed",
-    ] | None = Query(default=None),
-    limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+# درخواست‌های ارسال‌شده
+@router.get("/sent")
+def get_sent_requests(
     db: Session = Depends(get_db),
-    current_admin: User = Depends(get_admin_user),
+    current_user: User = Depends(get_current_user),
 ):
-    Reporter = aliased(User)
-    Sender = aliased(User)
-
-    base_query = (
-        select(
-            ChatMessageReport,
-            ChatMessage,
-            Reporter,
-            Sender,
-        )
-        .join(
-            ChatMessage,
-            ChatMessageReport.message_id == ChatMessage.id,
-        )
-        .join(
-            Reporter,
-            ChatMessageReport.reporter_id == Reporter.id,
-        )
-        .join(
-            Sender,
-            ChatMessage.sender_id == Sender.id,
-        )
-    )
-
-    if status is not None:
-        base_query = base_query.where(
-            ChatMessageReport.status == status
-        )
-
-    count_query = select(
-        func.count(ChatMessageReport.id)
-    )
-
-    if status is not None:
-        count_query = count_query.where(
-            ChatMessageReport.status == status
-        )
-
-    total = db.scalar(count_query) or 0
-
-    rows = db.execute(
-        base_query
+    requests = db.scalars(
+        select(BookRequest)
+        .where(BookRequest.requester_id == current_user.id)
+        .options(*request_load_options())
         .order_by(
-            ChatMessageReport.created_at.desc(),
-            ChatMessageReport.id.desc(),
+            BookRequest.created_at.desc(),
+            BookRequest.id.desc(),
         )
-        .limit(limit)
-        .offset(offset)
     ).all()
 
-    reports = []
-
-    for report, message, reporter, sender in rows:
-        reports.append({
-            "id": report.id,
-            "message_id": message.id,
-            "conversation_id": message.conversation_id,
-            "message_content": message.content,
-            "message_type": message.message_type,
-            "message_created_at": message.created_at,
-            "message_deleted_at": message.deleted_at,
-            "sender": {
-                "id": sender.id,
-                "full_name": sender.full_name,
-            },
-            "reporter": {
-                "id": reporter.id,
-                "full_name": reporter.full_name,
-            },
-            "reason": report.reason,
-            "description": report.description,
-            "status": report.status,
-            "created_at": report.created_at,
-        })
-
-    return {
-        "items": reports,
-        "total": total,
-        "limit": limit,
-        "offset": offset,
-    }
+    return [request_response(r) for r in requests]
 
 
-@router.get("/reports/{report_id}/context")
-def get_admin_report_context(
-    report_id: int,
+# درخواست‌های دریافتی
+@router.get("/received")
+def get_received_requests(
     db: Session = Depends(get_db),
-    current_admin: User = Depends(get_admin_user),
+    current_user: User = Depends(get_current_user),
 ):
-    report = db.scalar(
-        select(ChatMessageReport).where(
-            ChatMessageReport.id == report_id
-        )
-    )
-
-    if report is None:
-        raise HTTPException(
-            status_code=404,
-            detail="گزارش موردنظر پیدا نشد.",
-        )
-
-    target = db.scalar(
-        select(ChatMessage)
-        .options(
-            joinedload(ChatMessage.attachments),
-        )
-        .where(ChatMessage.id == report.message_id)
-    )
-
-    if target is None:
-        raise HTTPException(
-            status_code=404,
-            detail="پیام گزارش‌شده پیدا نشد.",
-        )
-
-    Sender = aliased(User)
-
-    before_rows = db.execute(
-        select(ChatMessage, Sender)
-        .join(Sender, ChatMessage.sender_id == Sender.id)
-        .options(
-            joinedload(ChatMessage.attachments),
-        )
-        .where(
-            ChatMessage.conversation_id == target.conversation_id,
-            or_(
-                ChatMessage.created_at < target.created_at,
-                and_(
-                    ChatMessage.created_at == target.created_at,
-                    ChatMessage.id < target.id,
-                ),
-            ),
-        )
+    requests = db.scalars(
+        select(BookRequest)
+        .join(BookRequest.listing)
+        .where(Listing.owner_id == current_user.id)
+        .options(*request_load_options())
         .order_by(
-            ChatMessage.created_at.desc(),
-            ChatMessage.id.desc(),
+            BookRequest.created_at.asc(),
+            BookRequest.id.asc(),
         )
-        .limit(5)
-    ).unique().all()
+    ).all()
 
-    after_rows = db.execute(
-        select(ChatMessage, Sender)
-        .join(Sender, ChatMessage.sender_id == Sender.id)
-        .options(
-            joinedload(ChatMessage.attachments),
-        )
-        .where(
-            ChatMessage.conversation_id == target.conversation_id,
-            or_(
-                ChatMessage.created_at > target.created_at,
-                and_(
-                    ChatMessage.created_at == target.created_at,
-                    ChatMessage.id > target.id,
-                ),
-            ),
-        )
-        .order_by(
-            ChatMessage.created_at.asc(),
-            ChatMessage.id.asc(),
-        )
-        .limit(5)
-    ).unique().all()
-
-    def serialize_message(message, sender):
-        return {
-            "id": message.id,
-            "content": message.content,
-            "message_type": message.message_type,
-            "created_at": message.created_at,
-            "deleted_at": message.deleted_at,
-            "sender": {
-                "id": sender.id,
-                "full_name": sender.full_name,
-            },
-            "is_reported": message.id == target.id,
-            "attachments": [
-                {
-                    "id": attachment.id,
-                    "file_type": attachment.file_type,
-                    "original_filename": attachment.original_filename,
-                    "mime_type": attachment.mime_type,
-                    "size_bytes": attachment.size_bytes,
-                    "duration_seconds": attachment.duration_seconds,
-                    "url": (
-                        f"/admin/reports/attachments/"
-                        f"{attachment.id}"
-                    ),
-                }
-                for attachment in message.attachments
-            ],
-        }
-
-    before_messages = [
-        serialize_message(message, sender)
-        for message, sender in reversed(before_rows)
-    ]
-
-    target_sender = db.get(User, target.sender_id)
-
-    if target_sender is None:
-        raise HTTPException(
-            status_code=404,
-            detail="فرستنده پیام پیدا نشد.",
-        )
-
-    after_messages = [
-        serialize_message(message, sender)
-        for message, sender in after_rows
-    ]
-
-    messages = (
-        before_messages
-        + [serialize_message(target, target_sender)]
-        + after_messages
-    )
-
-    return {
-        "report_id": report.id,
-        "conversation_id": target.conversation_id,
-        "reported_message_id": target.id,
-        "messages": messages,
-    }
+    return [request_response(r) for r in requests]
 
 
-@router.get("/reports/attachments/{attachment_id}")
-def get_admin_report_attachment(
-    attachment_id: int,
+# ثبت پیشنهاد اولیه یا پیشنهاد متقابل
+@router.post("/{request_id}/offers", status_code=201)
+def create_offer(
+    request_id: int,
+    data: OfferCreate,
     db: Session = Depends(get_db),
-    current_admin: User = Depends(get_admin_user),
+    current_user: User = Depends(get_current_user),
 ):
-    attachment = db.get(ChatAttachment, attachment_id)
-
-    if attachment is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Attachment not found",
-        )
-
-    message = db.get(ChatMessage, attachment.message_id)
-
-    if message is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Message not found",
-        )
-
-    safe_filename = Path(attachment.storage_key).name
-
-    if safe_filename != attachment.storage_key:
-        raise HTTPException(
-            status_code=404,
-            detail="File not found",
-        )
-
-    file_path = (UPLOAD_DIR / safe_filename).resolve()
-
-    if file_path.parent != UPLOAD_DIR.resolve():
-        raise HTTPException(
-            status_code=404,
-            detail="File not found",
-        )
-
-    if not file_path.is_file():
-        raise HTTPException(
-            status_code=404,
-            detail="File not found",
-        )
-
-    return FileResponse(
-        path=file_path,
-        media_type=attachment.mime_type,
-        filename=attachment.original_filename,
-        content_disposition_type="inline",
-        headers={
-            "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "private, no-store",
-        },
-    )
-
-
-@router.patch("/reports/{report_id}/status")
-def update_admin_report_status(
-    report_id: int,
-    payload: AdminReportStatusUpdate,
-    db: Session = Depends(get_db),
-    current_admin: User = Depends(get_admin_user),
-):
-    report = db.scalar(
-        select(ChatMessageReport).where(
-            ChatMessageReport.id == report_id
-        )
-    )
-
-    if report is None:
-        raise HTTPException(
-            status_code=404,
-            detail="گزارش موردنظر پیدا نشد.",
-        )
-
-    if report.status == payload.status:
-        return {
-            "message": "وضعیت گزارش تغییری نکرده است.",
-            "id": report.id,
-            "status": report.status,
-        }
-
     try:
-        report.status = payload.status
+        listing, request = lock_request_context(db, request_id)
 
+        if request.status != "pending":
+            raise HTTPException(
+                400,
+                "This request is no longer open for negotiation",
+            )
+
+        if listing.status != "available":
+            raise HTTPException(
+                400,
+                "This listing is no longer available",
+            )
+
+        participants = [request.requester_id, listing.owner_id]
+
+        if current_user.id not in participants:
+            raise HTTPException(
+                403,
+                "You are not part of this request",
+            )
+
+        validate_offer(data, listing.listing_type)
+
+        active_offer = db.scalar(
+            select(RequestOffer)
+            .where(
+                RequestOffer.request_id == request_id,
+                RequestOffer.status == "pending",
+            )
+            .with_for_update()
+        )
+
+        if active_offer:
+            if active_offer.proposer_id == current_user.id:
+                raise HTTPException(
+                    400,
+                    "Wait for the other participant to respond to your offer",
+                )
+
+            active_offer.status = "superseded"
+
+        offer = RequestOffer(
+            request_id=request.id,
+            proposer_id=current_user.id,
+            duration_days=data.duration_days,
+            start_date=data.start_date,
+            return_date=data.return_date,
+            exchange_deadline=data.exchange_deadline,
+            handover_at=data.handover_at,
+            message=data.message,
+            status="pending",
+        )
+
+        db.add(offer)
         db.commit()
-        db.refresh(report)
+        db.refresh(offer)
 
-    except Exception:
+        return offer_response(offer)
+
+    except HTTPException:
         db.rollback()
         raise
 
-    return {
-        "message": "وضعیت گزارش با موفقیت تغییر کرد.",
-        "id": report.id,
-        "status": report.status,
-    }
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            500,
+            "Could not create offer",
+        )
+
+
+# مشاهده تاریخچه پیشنهادها
+@router.get("/{request_id}/offers")
+def get_request_offers(
+    request_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    request = load_request(db, request_id)
+
+    if not request:
+        raise HTTPException(404, "Request not found")
+
+    if current_user.id not in (
+        request.requester_id,
+        request.listing.owner_id,
+    ):
+        raise HTTPException(
+            403,
+            "You are not part of this request",
+        )
+
+    offers = db.scalars(
+        select(RequestOffer)
+        .where(RequestOffer.request_id == request_id)
+        .order_by(
+            RequestOffer.created_at.asc(),
+            RequestOffer.id.asc(),
+        )
+    ).all()
+
+    return [offer_response(offer) for offer in offers]
+
+
+# پذیرش پیشنهاد توسط طرف مقابل
+@router.patch("/{request_id}/offers/{offer_id}/accept")
+def accept_offer(
+    request_id: int,
+    offer_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        listing, request = lock_request_context(db, request_id)
+
+        if request.status != "pending":
+            raise HTTPException(
+                400,
+                "This request has already been processed",
+            )
+
+        if listing.status != "available":
+            raise HTTPException(
+                400,
+                "This listing is no longer available",
+            )
+
+        if current_user.id not in (
+            request.requester_id,
+            listing.owner_id,
+        ):
+            raise HTTPException(
+                403,
+                "You are not part of this request",
+            )
+
+        offer = db.scalar(
+            select(RequestOffer)
+            .where(
+                RequestOffer.id == offer_id,
+                RequestOffer.request_id == request_id,
+            )
+            .with_for_update()
+        )
+
+        if not offer:
+            raise HTTPException(404, "Offer not found")
+
+        if offer.status != "pending":
+            raise HTTPException(
+                400,
+                "This offer is no longer active",
+            )
+
+        if offer.proposer_id == current_user.id:
+            raise HTTPException(
+                403,
+                "You cannot accept your own offer",
+            )
+
+        # اعتبارسنجی مجدد پیشنهاد پیش از پذیرش
+        validate_offer(
+            OfferCreate(
+                duration_days=offer.duration_days,
+                start_date=offer.start_date,
+                return_date=offer.return_date,
+                exchange_deadline=offer.exchange_deadline,
+                handover_at=offer.handover_at,
+                message=offer.message,
+            ),
+            listing.listing_type,
+        )
+
+        offer.status = "accepted"
+
+        approve_request(
+            db,
+            listing,
+            request,
+            accepted_offer_id=offer.id,
+        )
+
+        db.commit()
+
+        return {
+            "message": "Offer accepted successfully",
+            "request_id": request.id,
+            "offer_id": offer.id,
+            "request_status": request.status,
+            "listing_status": listing.status,
+        }
+
+    except HTTPException:
+        db.rollback()
+        raise
+
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            500,
+            "Could not accept offer",
+        )
+
+
+# رد پیشنهاد توسط طرف مقابل
+@router.patch("/{request_id}/offers/{offer_id}/reject")
+def reject_offer(
+    request_id: int,
+    offer_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        listing, request = lock_request_context(db, request_id)
+
+        if current_user.id not in (
+            request.requester_id,
+            listing.owner_id,
+        ):
+            raise HTTPException(
+                403,
+                "You are not part of this request",
+            )
+
+        if request.status != "pending":
+            raise HTTPException(
+                400,
+                "This request is no longer open",
+            )
+
+        offer = db.scalar(
+            select(RequestOffer)
+            .where(
+                RequestOffer.id == offer_id,
+                RequestOffer.request_id == request_id,
+            )
+            .with_for_update()
+        )
+
+        if not offer:
+            raise HTTPException(404, "Offer not found")
+
+        if offer.status != "pending":
+            raise HTTPException(
+                400,
+                "This offer is no longer active",
+            )
+
+        if offer.proposer_id == current_user.id:
+            raise HTTPException(
+                403,
+                "You cannot reject your own offer",
+            )
+
+        offer.status = "rejected"
+        db.commit()
+
+        return {
+            "message": "Offer rejected successfully",
+            "request_id": request.id,
+            "offer_id": offer.id,
+            "offer_status": offer.status,
+            "request_status": request.status,
+        }
+
+    except HTTPException:
+        db.rollback()
+        raise
+
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            500,
+            "Could not reject offer",
+        )
+
+
+# پذیرش مستقیم یا رد درخواست توسط مالک آگهی
+@router.patch("/{request_id}/status")
+def update_request_status(
+    request_id: int,
+    data: RequestStatusUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        listing, request = lock_request_context(db, request_id)
+
+        if listing.owner_id != current_user.id:
+            raise HTTPException(
+                403,
+                "You do not own this listing",
+            )
+
+        if request.status != "pending":
+            raise HTTPException(
+                400,
+                "This request has already been processed",
+            )
+
+        if data.status == "approved":
+            # برای امانت، پذیرش فقط با قبول پیشنهاد ممکن است.
+            if listing.listing_type == "loan":
+                raise HTTPException(
+                    400,
+                    "Loan requests must be approved by accepting an offer",
+                )
+
+            approve_request(db, listing, request)
+
+        else:
+            request.status = "rejected"
+
+            offers = db.scalars(
+                select(RequestOffer).where(
+                    RequestOffer.request_id == request.id,
+                    RequestOffer.status == "pending",
+                )
+            ).all()
+
+            for offer in offers:
+                offer.status = "superseded"
+
+        db.commit()
+
+        return {
+            "message": (
+                "Request approved successfully"
+                if request.status == "approved"
+                else "Request rejected successfully"
+            ),
+            "request_id": request.id,
+            "status": request.status,
+            "listing_status": listing.status,
+        }
+
+    except HTTPException:
+        db.rollback()
+        raise
+
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            500,
+            "Could not update request",
+        )
+
+
+# لغو درخواست توسط درخواست‌دهنده
+@router.patch("/{request_id}/cancel")
+def cancel_request(
+    request_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        listing, request = lock_request_context(db, request_id)
+
+        if request.requester_id != current_user.id:
+            raise HTTPException(
+                403,
+                "You do not own this request",
+            )
+
+        if request.status != "pending":
+            raise HTTPException(
+                400,
+                "Only pending requests can be cancelled",
+            )
+
+        request.status = "cancelled"
+
+        offers = db.scalars(
+            select(RequestOffer).where(
+                RequestOffer.request_id == request.id,
+                RequestOffer.status == "pending",
+            )
+        ).all()
+
+        for offer in offers:
+            offer.status = "superseded"
+
+        db.commit()
+
+        return {
+            "message": "Request cancelled successfully",
+            "request_id": request.id,
+            "status": request.status,
+        }
+
+    except HTTPException:
+        db.rollback()
+        raise
+
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            500,
+            "Could not cancel request",
+        )
+
+
+def validate_request_participant(
+    request: BookRequest,
+    listing: Listing,
+    current_user: User,
+):
+    if current_user.id not in (
+        listing.owner_id,
+        request.requester_id,
+    ):
+        raise HTTPException(
+            403,
+            "You are not part of this request",
+        )
+
+
+# تأیید تحویل کتاب امانتی توسط مالک یا درخواست‌دهنده
+@router.patch("/{request_id}/confirm-handover")
+def confirm_loan_handover(
+    request_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        listing, request = lock_request_context(db, request_id)
+
+        validate_request_participant(
+            request,
+            listing,
+            current_user,
+        )
+
+        if listing.listing_type != "loan":
+            raise HTTPException(
+                400,
+                "Handover confirmation is only available for loan requests",
+            )
+
+        if request.status != "approved":
+            raise HTTPException(
+                400,
+                "Only approved loan requests can confirm handover",
+            )
+
+        if listing.status != "reserved":
+            raise HTTPException(
+                400,
+                "Listing is not reserved",
+            )
+
+        if (
+            request.owner_confirmed_return
+            or request.requester_confirmed_return
+        ):
+            raise HTTPException(
+                400,
+                "Return confirmation has already started",
+            )
+
+        if current_user.id == listing.owner_id:
+            request.owner_confirmed_handover = True
+        else:
+            request.requester_confirmed_handover = True
+
+        db.commit()
+        db.refresh(request)
+
+        return {
+            "message": "Loan handover confirmation registered successfully",
+            "request_id": request.id,
+            "status": request.status,
+            "owner_confirmed_handover": request.owner_confirmed_handover,
+            "requester_confirmed_handover": request.requester_confirmed_handover,
+            "handover_completed": (
+                request.owner_confirmed_handover
+                and request.requester_confirmed_handover
+            ),
+            "listing_status": listing.status,
+        }
+
+    except HTTPException:
+        db.rollback()
+        raise
+
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            500,
+            "Could not confirm loan handover",
+        )
+
+
+# تأیید بازگشت کتاب امانتی توسط مالک یا درخواست‌دهنده
+@router.patch("/{request_id}/confirm-return")
+def confirm_loan_return(
+    request_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        listing, request = lock_request_context(db, request_id)
+
+        validate_request_participant(
+            request,
+            listing,
+            current_user,
+        )
+
+        if listing.listing_type != "loan":
+            raise HTTPException(
+                400,
+                "Return confirmation is only available for loan requests",
+            )
+
+        if request.status != "approved":
+            raise HTTPException(
+                400,
+                "Only approved loan requests can confirm return",
+            )
+
+        if listing.status != "reserved":
+            raise HTTPException(
+                400,
+                "Listing is not reserved",
+            )
+
+        if not (
+            request.owner_confirmed_handover
+            and request.requester_confirmed_handover
+        ):
+            raise HTTPException(
+                400,
+                "Both participants must confirm handover before return",
+            )
+
+        if current_user.id == listing.owner_id:
+            request.owner_confirmed_return = True
+        else:
+            request.requester_confirmed_return = True
+
+        return_completed = (
+            request.owner_confirmed_return
+            and request.requester_confirmed_return
+        )
+
+        if return_completed:
+            request.status = "completed"
+            listing.status = "available"
+
+        db.commit()
+        db.refresh(request)
+
+        return {
+            "message": (
+                "Loan return completed successfully"
+                if return_completed
+                else "Loan return confirmation registered successfully"
+            ),
+            "request_id": request.id,
+            "status": request.status,
+            "owner_confirmed_return": request.owner_confirmed_return,
+            "requester_confirmed_return": request.requester_confirmed_return,
+            "return_completed": return_completed,
+            "listing_status": listing.status,
+        }
+
+    except HTTPException:
+        db.rollback()
+        raise
+
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            500,
+            "Could not confirm loan return",
+        )
+
+
+# تأیید تکمیل تبادل یا اهدا توسط مالک یا درخواست‌دهنده
+@router.patch("/{request_id}/confirm-completion")
+def confirm_completion(
+    request_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        listing, request = lock_request_context(db, request_id)
+
+        # Loan requests use separate handover/return confirmations.
+        if listing.listing_type == "loan":
+            raise HTTPException(
+                status_code=400,
+                detail="Loan requests must use handover and return confirmations",
+            )
+
+        if request.status != "approved":
+            raise HTTPException(
+                status_code=400,
+                detail="Only approved requests can be completed",
+            )
+
+        if listing.status != "reserved":
+            raise HTTPException(
+                status_code=400,
+                detail="Listing is not reserved",
+            )
+
+        if current_user.id == listing.owner_id:
+            request.owner_confirmed_completion = True
+
+        elif current_user.id == request.requester_id:
+            request.requester_confirmed_completion = True
+
+        else:
+            raise HTTPException(
+                status_code=403,
+                detail="You are not part of this request",
+            )
+
+        # Complete donation/exchange after both parties confirm.
+        if (
+            request.owner_confirmed_completion
+            and request.requester_confirmed_completion
+        ):
+            request.status = "completed"
+            listing.status = "completed"
+
+        db.commit()
+        db.refresh(request)
+
+        return {
+            "message": "Completion confirmation registered successfully",
+            "request_id": request.id,
+            "status": request.status,
+            "owner_confirmed_completion": request.owner_confirmed_completion,
+            "requester_confirmed_completion": request.requester_confirmed_completion,
+            "listing_status": listing.status,
+        }
+
+    except HTTPException:
+        db.rollback()
+        raise
+
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Could not confirm completion",
+        )

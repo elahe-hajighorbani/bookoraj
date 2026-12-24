@@ -67,7 +67,7 @@ class BookRequest(Base):
         nullable=True,
     )
 
-    # Completion confirmation
+    # Donation / Exchange completion confirmation
 
     owner_confirmed_completion: Mapped[bool] = mapped_column(
         Boolean,
@@ -77,6 +77,38 @@ class BookRequest(Base):
     )
 
     requester_confirmed_completion: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
+    )
+
+    # Loan handover confirmation
+
+    owner_confirmed_handover: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
+    )
+
+    requester_confirmed_handover: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
+    )
+
+    # Loan return confirmation
+
+    owner_confirmed_return: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
+    )
+
+    requester_confirmed_return: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
         server_default="false",

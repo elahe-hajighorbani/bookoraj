@@ -9,7 +9,7 @@ import urllib.error
 import urllib.request
 
 
-BASE = os.environ.get("BOOKORAJ_API", "http://localhost:8100")
+BASE = os.environ.get("BOOKORAJ_API", "http://localhost:8200")
 
 
 def call(method, path, body=None, token=None):

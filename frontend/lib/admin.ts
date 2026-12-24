@@ -29,16 +29,70 @@ export type AdminListingStatus =
   | "completed"
   | "inactive";
 
-export type AdminListing = {
+export type AdminListingType =
+  | "exchange"
+  | "donation"
+  | "loan";
+
+export type AdminListingCondition =
+  | "new"
+  | "like_new"
+  | "good"
+  | "acceptable";
+
+export type AdminListingImage = {
+  id: number;
+  image_url: string;
+  image_type: "cover" | "page";
+  sort_order: number;
+};
+
+export type AdminListingBook = {
   id: number;
   title: string;
-  author: string | null;
-  owner_id: number;
-  owner_name: string;
-  listing_type: "exchange" | "donation" | "loan";
-  condition: "new" | "like_new" | "good" | "acceptable";
+  author: string;
+  isbn: string;
+  publisher: string;
+  publication_year: number | null;
+  description: string | null;
+};
+
+export type AdminListingOwner = {
+  id: number;
+  full_name: string;
+  phone_number: string;
+  is_active: boolean;
+};
+
+export type AdminListing = {
+  id: number;
   status: AdminListingStatus;
+  listing_type: AdminListingType;
+  condition: AdminListingCondition;
+  publication_year: number | null;
   created_at: string;
+  book: AdminListingBook;
+  owner: AdminListingOwner;
+  images: AdminListingImage[];
+};
+
+export type AdminListingHistoryValues = {
+  status?: string;
+  [key: string]: unknown;
+};
+
+export type AdminListingHistory = {
+  id: number;
+  actor_id: number;
+  actor_name: string | null;
+  old_values: AdminListingHistoryValues;
+  new_values: AdminListingHistoryValues;
+  reason: string | null;
+  created_at: string;
+};
+
+export type AdminListingDetails = AdminListing & {
+  history: AdminListingHistory[];
 };
 
 export type AdminListingsResponse = {
@@ -46,6 +100,15 @@ export type AdminListingsResponse = {
   total: number;
   limit: number;
   offset: number;
+};
+
+export type AdminListingStatusUpdateResponse = {
+  message: string;
+  listing_id: number;
+  status: AdminListingStatus;
+  old_status: AdminListingStatus;
+  new_status: AdminListingStatus;
+  paid_slot_released: boolean;
 };
 
 // ==================== REPORTS ====================
@@ -124,11 +187,6 @@ export type AdminRequestStatus =
   | "cancelled"
   | "completed";
 
-export type AdminListingType =
-  | "exchange"
-  | "donation"
-  | "loan";
-
 export type AdminRequest = {
   id: number;
   listing_id: number;
@@ -136,18 +194,32 @@ export type AdminRequest = {
   status: AdminRequestStatus;
   message: string | null;
   created_at: string;
+
   listing_type: AdminListingType;
   listing_status: AdminListingStatus;
+
   owner_confirmed_completion: boolean;
   requester_confirmed_completion: boolean;
+
+  admin_cancelled_by_id: number | null;
+  admin_cancellation_reason: string | null;
+  admin_cancelled_at: string | null;
+
+  admin_cancelled_by: {
+    id: number;
+    full_name: string;
+  } | null;
+
   book: {
     title: string;
     author: string | null;
   };
+
   requester: {
     id: number;
     full_name: string;
   };
+
   owner: {
     id: number;
     full_name: string;
@@ -166,9 +238,15 @@ export type AdminRequestDetails = AdminRequest & {
 };
 
 export type AdminCancelRequestResponse = {
-  message: string;
-  request_id: number;
+  id: number;
   status: AdminRequestStatus;
+
+  admin_cancelled_by: string;
+  admin_cancelled_by_id: number;
+  admin_cancellation_reason: string;
+  admin_cancelled_at: string | null;
+
+  listing_id: number;
   listing_status: AdminListingStatus;
 };
 
@@ -237,18 +315,55 @@ export async function getAdminListings(params: {
   );
 }
 
+export async function getAdminListingDetails(
+  listingId: number
+) {
+  return apiFetch<AdminListingDetails>(
+    `/admin/listings/${listingId}`
+  );
+}
+
+export function updateAdminListingStatus(
+  listingId: number,
+  status: "available",
+  reason?: string
+): Promise<AdminListingStatusUpdateResponse>;
+
+export function updateAdminListingStatus(
+  listingId: number,
+  status: "inactive",
+  reason: string
+): Promise<AdminListingStatusUpdateResponse>;
+
+export function updateAdminListingStatus(
+  listingId: number,
+  status: "available" | "inactive",
+  reason: string
+): Promise<AdminListingStatusUpdateResponse>;
+
 export async function updateAdminListingStatus(
   listingId: number,
-  status: "available" | "inactive"
-) {
-  return apiFetch<{
-    message: string;
-    listing_id: number;
-    status: AdminListingStatus;
-  }>(`/admin/listings/${listingId}/status`, {
-    method: "PATCH",
-    body: JSON.stringify({ status }),
-  });
+  status: "available" | "inactive",
+  reason?: string
+): Promise<AdminListingStatusUpdateResponse> {
+  const normalizedReason = reason?.trim() || null;
+
+  if (status === "inactive" && !normalizedReason) {
+    throw new Error(
+      "برای غیرفعال‌سازی آگهی وارد کردن دلیل الزامی است."
+    );
+  }
+
+  return apiFetch<AdminListingStatusUpdateResponse>(
+    `/admin/listings/${listingId}/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({
+        status,
+        reason: normalizedReason,
+      }),
+    }
+  );
 }
 
 // ==================== REPORT API ====================
@@ -331,7 +446,9 @@ export async function getAdminRequests(params: {
   );
 }
 
-export async function getAdminRequestDetails(requestId: number) {
+export async function getAdminRequestDetails(
+  requestId: number
+) {
   return apiFetch<AdminRequestDetails>(
     `/admin/requests/${requestId}`
   );
@@ -345,7 +462,9 @@ export async function cancelAdminRequest(
     `/admin/requests/${requestId}/cancel`,
     {
       method: "PATCH",
-      body: JSON.stringify({ reason: reason.trim() }),
+      body: JSON.stringify({
+        reason: reason.trim(),
+      }),
     }
   );
 }
