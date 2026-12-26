@@ -1,6 +1,8 @@
 
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8100";
+const API_URL = (
+  process.env.NEXT_PUBLIC_API_URL?.trim() || "http://127.0.0.1:8000"
+).replace(/\/+$/, "");
 const TOKEN_KEY = "bookoraj_token";
 
 export function getAssetUrl(path: string) {
@@ -140,7 +142,9 @@ export async function apiFetch<T>(
   }, 15000);
 
   try {
-    res = await fetch(`${API_URL}${path}`, {
+    const requestUrl = new URL(path, `${API_URL}/`).toString();
+
+    res = await fetch(requestUrl, {
       ...init,
       headers,
       signal: controller.signal,

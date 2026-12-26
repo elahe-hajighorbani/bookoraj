@@ -11,7 +11,7 @@ import {
 } from "@/lib/admin";
 
 const API_URL =
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8100";
+  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 const labels: Record<string, string> = {
   exchange: "تبادل",
